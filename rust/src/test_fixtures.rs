@@ -1,7 +1,7 @@
 //! Test-only builders for Vizor `zcash-sign-batch` requests.
 //!
 //! The PCZTs are built with the same transaction builder and PCZT roles that
-//! wallets use, so the tests exercise real Orchard actions rather than
+//! wallets use, so the tests exercise real Orchard-protocol actions rather than
 //! hand-assembled bytes.
 
 use std::convert::Infallible;
@@ -13,13 +13,16 @@ use orchard::{
     value::NoteValue,
 };
 use pczt::{
-    roles::{creator::Creator, io_finalizer::IoFinalizer, signer::batch::BatchSignRequest},
+    roles::{
+        creator::Creator, io_finalizer::IoFinalizer, redactor::Redactor,
+        signer::batch::BatchSignRequest, updater::Updater,
+    },
     Pczt,
 };
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use transparent::address::TransparentAddress;
 use ur_registry::zcash::zcash_sign_batch::ZcashSignBatch;
-use zcash_keys::keys::UnifiedSpendingKey;
+use zcash_keys::{address::UnifiedAddress, keys::UnifiedSpendingKey};
 use zcash_primitives::transaction::{
     builder::{BuildConfig, Builder, BundlePadding, PcztResult},
     fees::fixed,
@@ -33,8 +36,9 @@ pub(crate) const SEED: [u8; 64] = [7; 64];
 const TARGET_HEIGHT: u32 = 4_200_000;
 const NOTE_VALUE: u64 = 1_000_000;
 pub(crate) const PAYMENT_VALUE: u64 = 250_000;
-const EXTRA_OUTPUT_VALUE: u64 = 50_000;
+pub(crate) const CHANGE_VALUE: u64 = NOTE_VALUE - PAYMENT_VALUE - FEE;
 const FEE: u64 = 10_000;
+const EXTRA_OUTPUT_VALUE: u64 = 50_000;
 
 /// A pool that a coordinator could attach an output to without Zigner showing it.
 #[derive(Clone, Copy)]
@@ -50,23 +54,50 @@ fn account_fvk() -> FullViewingKey {
     FullViewingKey::from(usk.orchard())
 }
 
-pub(crate) fn payee_address() -> orchard::Address {
+fn encode_testnet(address: orchard::Address) -> String {
+    UnifiedAddress::from_receivers(Some(address), None)
+        .expect("an Orchard receiver forms a unified address")
+        .encode(&Network::TestNetwork)
+}
+
+fn payee_address() -> orchard::Address {
     let sk = SpendingKey::from_bytes([1; 32]).expect("valid Orchard spending key");
     FullViewingKey::from(&sk).address_at(0u32, Scope::External)
 }
 
+/// The testnet unified address the wallet shows for the payee.
+pub(crate) fn payee_user_address() -> String {
+    encode_testnet(payee_address())
+}
+
+/// The victim's own external address, which an attacker could claim to pay.
+pub(crate) fn own_user_address() -> String {
+    encode_testnet(account_fvk().address_at(0u32, Scope::External))
+}
+
+/// The testnet unified address for the account's internal (change) receiver.
+pub(crate) fn change_address() -> String {
+    encode_testnet(account_fvk().address_at(0u32, Scope::Internal))
+}
+
 /// Builds an IO-finalized PCZT that spends one account-0 note in the Ironwood
-/// pool to an Ironwood payee and change, plus an optional output in another pool.
+/// pool to an Ironwood payee and change. The payee output carries a
+/// `user_address`, as wallets set for external recipients; change does not.
 ///
 /// Ironwood is used because NU6.3 disables cross-address transfers in the
 /// Orchard pool; Zigner reviews and signs both pools identically.
-pub(crate) fn build_pczt(extra: ExtraOutput) -> Pczt {
+pub(crate) fn build_pczt() -> Pczt {
+    build_pczt_with(ExtraOutput::None)
+}
+
+/// Like [`build_pczt`], plus an optional output in another pool, funded from
+/// change.
+pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
     let fvk = account_fvk();
-    let own_address = fvk.address_at(0u32, Scope::External);
     let rho = Rho::from_bytes(&[0; 32]).unwrap();
     let rseed = RandomSeed::from_bytes([42; 32], &rho).unwrap();
     let note = orchard::Note::from_parts(
-        own_address,
+        fvk.address_at(0u32, Scope::External),
         NoteValue::from_raw(NOTE_VALUE),
         rho,
         rseed,
@@ -81,7 +112,7 @@ pub(crate) fn build_pczt(extra: ExtraOutput) -> Pczt {
         Network::TestNetwork,
         TARGET_HEIGHT.into(),
         BuildConfig::Standard {
-            sapling_anchor: Some(sapling::Anchor::empty_tree()),
+            sapling_anchor: matches!(extra, ExtraOutput::Sapling).then(sapling::Anchor::empty_tree),
             orchard_anchor: None,
             ironwood_anchor: Some(anchor),
             orchard_padding: BundlePadding::DEFAULT,
@@ -129,7 +160,7 @@ pub(crate) fn build_pczt(extra: ExtraOutput) -> Pczt {
         .add_ironwood_output::<Infallible>(
             None,
             fvk.address_at(0u32, Scope::Internal),
-            Zatoshis::const_from_u64(NOTE_VALUE - PAYMENT_VALUE - extra_value - FEE),
+            Zatoshis::const_from_u64(CHANGE_VALUE - extra_value),
             MemoBytes::empty(),
         )
         .unwrap();
@@ -141,7 +172,98 @@ pub(crate) fn build_pczt(extra: ExtraOutput) -> Pczt {
         )
         .unwrap();
     let pczt = Creator::build_from_parts(pczt_parts).expect("v6 PCZT");
-    IoFinalizer::new(pczt).finalize_io().unwrap()
+    let pczt = IoFinalizer::new(pczt).finalize_io().unwrap();
+    let payee = payee_action_index(&pczt);
+    set_user_address(pczt, payee, payee_user_address())
+}
+
+/// Returns the index of the Ironwood action that pays the payee.
+pub(crate) fn payee_action_index(pczt: &Pczt) -> usize {
+    action_paying(pczt, PAYMENT_VALUE)
+}
+
+fn action_paying(pczt: &Pczt, value: u64) -> usize {
+    pczt.ironwood()
+        .actions()
+        .iter()
+        .position(|action| *action.output().value() == Some(value))
+        .expect("an Ironwood action pays this value")
+}
+
+/// Sets an Ironwood action's `user_address`, as any Updater may.
+pub(crate) fn set_user_address(pczt: Pczt, index: usize, user_address: String) -> Pczt {
+    Updater::new(pczt)
+        .update_ironwood_with(|mut updater| {
+            updater.update_action_with(index, |mut action| {
+                action.set_output_user_address(user_address);
+                Ok(())
+            })
+        })
+        .unwrap()
+        .finish()
+}
+
+/// Applies the compact batch-signer view that Vizor sends (librustzcash's
+/// `redact_pczt_for_batch_signer`): spend FVKs, witnesses, proof, binding key
+/// and anchor are removed, and `cv_net` / `cmx` are compacted so the receiver
+/// must recompute them from `recipient`, `value`, `rseed` and `rcv`.
+///
+/// Unlike Vizor, the IO finalizer's padding-spend signature is kept, because
+/// these fixtures pad with a random dummy key rather than a wallet-owned note.
+pub(crate) fn vizor_compact_view(pczt: Pczt) -> Pczt {
+    Redactor::new(pczt)
+        .redact_ironwood_with(|mut bundle| {
+            bundle.clear_zkproof();
+            bundle.clear_bsk();
+            bundle.redact_actions(|mut action| {
+                action.clear_spend_witness();
+                action.clear_spend_fvk();
+            });
+            bundle.compact_resolvable_fields();
+            bundle.clear_anchor();
+        })
+        .finish()
+}
+
+/// Rewrites the payee output's `value` field in the serialized PCZT while
+/// keeping its `cmx` and `cv_net`, which is what a malicious coordinator would
+/// send. The PCZT role APIs deliberately offer no setter for this field.
+pub(crate) fn spoof_payee_value(pczt: Pczt, spoofed: u64) -> Pczt {
+    let original = postcard_option_u64(PAYMENT_VALUE);
+    let replacement = postcard_option_u64(spoofed);
+    assert_eq!(
+        original.len(),
+        replacement.len(),
+        "keep the encoding length"
+    );
+
+    let mut bytes = pczt.serialize().unwrap();
+    let positions = bytes
+        .windows(original.len())
+        .enumerate()
+        .filter(|(_, window)| *window == original.as_slice())
+        .map(|(position, _)| position)
+        .collect::<Vec<_>>();
+    assert_eq!(positions.len(), 1, "the payee value must be unambiguous");
+    bytes[positions[0]..positions[0] + original.len()].copy_from_slice(&replacement);
+    let spoofed_pczt = Pczt::parse(&bytes).unwrap();
+    let payee = &spoofed_pczt.ironwood().actions()[action_paying(&spoofed_pczt, spoofed)];
+    assert!(payee.output().cmx().is_some(), "cmx must stay committed");
+    spoofed_pczt
+}
+
+/// Postcard encodes `Some(u64)` as a 0x01 tag followed by a LEB128 varint.
+fn postcard_option_u64(mut value: u64) -> Vec<u8> {
+    let mut bytes = vec![0x01];
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            bytes.push(byte);
+            return bytes;
+        }
+        bytes.push(byte | 0x80);
+    }
 }
 
 /// Wraps PCZTs in the `zcash-sign-batch` CBOR envelope that Vizor displays.
