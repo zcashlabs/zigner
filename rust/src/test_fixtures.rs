@@ -20,6 +20,7 @@ use pczt::{
     Pczt,
 };
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
+use transparent::address::TransparentAddress;
 use ur_registry::zcash::zcash_sign_batch::ZcashSignBatch;
 use zcash_keys::{address::UnifiedAddress, keys::UnifiedSpendingKey};
 use zcash_primitives::transaction::{
@@ -37,6 +38,15 @@ const NOTE_VALUE: u64 = 1_000_000;
 pub(crate) const PAYMENT_VALUE: u64 = 250_000;
 pub(crate) const CHANGE_VALUE: u64 = NOTE_VALUE - PAYMENT_VALUE - FEE;
 const FEE: u64 = 10_000;
+const EXTRA_OUTPUT_VALUE: u64 = 50_000;
+
+/// A pool that a coordinator could attach an output to without Zigner showing it.
+#[derive(Clone, Copy)]
+pub(crate) enum ExtraOutput {
+    None,
+    Transparent,
+    Sapling,
+}
 
 fn account_fvk() -> FullViewingKey {
     let usk = UnifiedSpendingKey::from_seed(&Network::TestNetwork, &SEED, AccountId::ZERO)
@@ -77,6 +87,12 @@ pub(crate) fn change_address() -> String {
 /// Ironwood is used because NU6.3 disables cross-address transfers in the
 /// Orchard pool; Zigner reviews and signs both pools identically.
 pub(crate) fn build_pczt() -> Pczt {
+    build_pczt_with(ExtraOutput::None)
+}
+
+/// Like [`build_pczt`], plus an optional output in another pool, funded from
+/// change.
+pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
     let fvk = account_fvk();
     let rho = Rho::from_bytes(&[0; 32]).unwrap();
     let rseed = RandomSeed::from_bytes([42; 32], &rho).unwrap();
@@ -96,7 +112,7 @@ pub(crate) fn build_pczt() -> Pczt {
         Network::TestNetwork,
         TARGET_HEIGHT.into(),
         BuildConfig::Standard {
-            sapling_anchor: None,
+            sapling_anchor: matches!(extra, ExtraOutput::Sapling).then(sapling::Anchor::empty_tree),
             orchard_anchor: None,
             ironwood_anchor: Some(anchor),
             orchard_padding: BundlePadding::DEFAULT,
@@ -114,11 +130,37 @@ pub(crate) fn build_pczt() -> Pczt {
             MemoBytes::empty(),
         )
         .unwrap();
+    let extra_value = match extra {
+        ExtraOutput::None => 0,
+        ExtraOutput::Transparent => {
+            builder
+                .add_transparent_output(
+                    &TransparentAddress::PublicKeyHash([0x42; 20]),
+                    Zatoshis::const_from_u64(EXTRA_OUTPUT_VALUE),
+                )
+                .unwrap();
+            EXTRA_OUTPUT_VALUE
+        }
+        ExtraOutput::Sapling => {
+            let (_, address) = sapling::zip32::ExtendedSpendingKey::master(&[9; 32])
+                .to_diversifiable_full_viewing_key()
+                .default_address();
+            builder
+                .add_sapling_output::<Infallible>(
+                    None,
+                    address,
+                    Zatoshis::const_from_u64(EXTRA_OUTPUT_VALUE),
+                    MemoBytes::empty(),
+                )
+                .unwrap();
+            EXTRA_OUTPUT_VALUE
+        }
+    };
     builder
         .add_ironwood_output::<Infallible>(
             None,
             fvk.address_at(0u32, Scope::Internal),
-            Zatoshis::const_from_u64(CHANGE_VALUE),
+            Zatoshis::const_from_u64(CHANGE_VALUE - extra_value),
             MemoBytes::empty(),
         )
         .unwrap();
