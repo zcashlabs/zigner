@@ -191,6 +191,50 @@ fn reject_unreviewable_pools(pczt: &pczt::Pczt) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns the indices of the actions whose spends this signer must authorize.
+///
+/// A spend needs a signature here if it has none yet and still carries its
+/// spend authorization randomizer `alpha`. Vizor's compact batch view
+/// (librustzcash `redact_pczt_for_batch_signer`) removes both the signature
+/// and `alpha` from the dummy spends that the IO Finalizer already authorized,
+/// and expects signatures for the remaining, real spends only. A dummy spend
+/// cannot be signed without `alpha`, so it must be skipped rather than fail.
+fn signable_action_indices(bundle: &orchard::pczt::Bundle) -> Vec<usize> {
+    bundle
+        .actions()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, action)| {
+            let spend = action.spend();
+            (spend.spend_auth_sig().is_none() && spend.alpha().is_some()).then_some(index)
+        })
+        .collect()
+}
+
+/// Counts the Orchard and Ironwood spends of `pczt` that this signer will sign.
+fn signable_spend_counts(pczt: &pczt::Pczt) -> Result<(usize, usize), String> {
+    let mut orchard = 0;
+    let mut ironwood = 0;
+    let mut verifier = Verifier::new(pczt.clone());
+    if !pczt.orchard().actions().is_empty() {
+        verifier = verifier
+            .with_orchard::<String, _>(|bundle| {
+                orchard = signable_action_indices(bundle).len();
+                Ok(())
+            })
+            .map_err(|e| unverifiable_bundle("Orchard", e))?;
+    }
+    if !pczt.ironwood().actions().is_empty() {
+        verifier
+            .with_ironwood::<String, _>(|bundle| {
+                ironwood = signable_action_indices(bundle).len();
+                Ok(())
+            })
+            .map_err(|e| unverifiable_bundle("Ironwood", e))?;
+    }
+    Ok((orchard, ironwood))
+}
+
 /// An Orchard-protocol output whose value and recipient were checked against
 /// the commitments that the spend authorization signature covers.
 struct VerifiedOutput {
@@ -306,18 +350,9 @@ pub fn inspect_vizor_batch(cbor: Vec<u8>) -> Result<BatchReview, String> {
     let mut outputs = Vec::new();
     for pczt in request.pczts() {
         reject_unreviewable_pools(pczt)?;
-        orchard_spends += pczt
-            .orchard()
-            .actions()
-            .iter()
-            .filter(|action| action.spend().spend_auth_sig().is_none())
-            .count();
-        ironwood_spends += pczt
-            .ironwood()
-            .actions()
-            .iter()
-            .filter(|action| action.spend().spend_auth_sig().is_none())
-            .count();
+        let (orchard, ironwood) = signable_spend_counts(pczt)?;
+        orchard_spends += orchard;
+        ironwood_spends += ironwood;
         for VerifiedOutput { value, address } in verified_outputs(pczt)? {
             outputs.push(format!("{value} zat → {address}"));
             visible_output_total = visible_output_total
@@ -365,24 +400,6 @@ pub fn sign_vizor_batch(
 
     let mut all_signatures = Vec::with_capacity(request.pczts().len());
     for pczt in request.pczts().iter().cloned() {
-        let orchard_indices = pczt
-            .orchard()
-            .actions()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, action)| {
-                action.spend().spend_auth_sig().is_none().then_some(index)
-            })
-            .collect::<Vec<_>>();
-        let ironwood_indices = pczt
-            .ironwood()
-            .actions()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, action)| {
-                action.spend().spend_auth_sig().is_none().then_some(index)
-            })
-            .collect::<Vec<_>>();
         // The transported batch is intentionally compact and can omit spend FVKs.
         // Constructing the high-level signer still validates the PCZT structure and
         // gives us the canonical shielded sighash, but its Ironwood signing method
@@ -393,7 +410,7 @@ pub fn sign_vizor_batch(
             .shielded_sighash();
         let signed = pczt::roles::low_level_signer::Signer::new(pczt)
             .sign_orchard_with::<CompactSignError, _>(|_, bundle, _| {
-                for &index in &orchard_indices {
+                for index in signable_action_indices(bundle) {
                     bundle.actions_mut()[index]
                         .sign(sighash, &ask, UnwrapErr(SysRng))
                         .map_err(|e| {
@@ -406,7 +423,7 @@ pub fn sign_vizor_batch(
             })
             .and_then(|signer| {
                 signer.sign_ironwood_with::<CompactSignError, _>(|_, bundle, _| {
-                    for &index in &ironwood_indices {
+                    for index in signable_action_indices(bundle) {
                         bundle.actions_mut()[index]
                             .sign(sighash, &ask, UnwrapErr(SysRng))
                             .map_err(|e| {
@@ -628,6 +645,26 @@ mod tests {
             let cbor = sign_batch_cbor(vec![pczt]);
             assert_honest_review(&inspect_vizor_batch(cbor.clone()).unwrap());
             assert!(sign_vizor_batch(cbor, SEED.to_vec(), 0).is_ok());
+        }
+
+        /// Vizor strips the signature and `alpha` of the dummy spend it
+        /// already authorized; Zigner must sign only the real spend.
+        #[test]
+        fn compact_request_signs_only_the_real_spend() {
+            let pczt = vizor_compact_view(build_pczt());
+            assert!(pczt
+                .ironwood()
+                .actions()
+                .iter()
+                .all(|action| action.spend().spend_auth_sig().is_none()));
+            let cbor = sign_batch_cbor(vec![pczt]);
+
+            let review = inspect_vizor_batch(cbor.clone()).unwrap();
+            assert_eq!(review.orchard_spend_count, 0);
+            assert_eq!(review.ironwood_spend_count, 1);
+
+            let signed = sign_vizor_batch(cbor, SEED.to_vec(), 0).unwrap();
+            assert_eq!(signed.signature_count, 1);
         }
 
         #[test]

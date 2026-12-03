@@ -208,9 +208,21 @@ pub(crate) fn set_user_address(pczt: Pczt, index: usize, user_address: String) -
 /// and anchor are removed, and `cv_net` / `cmx` are compacted so the receiver
 /// must recompute them from `recipient`, `value`, `rseed` and `rcv`.
 ///
-/// Unlike Vizor, the IO finalizer's padding-spend signature is kept, because
-/// these fixtures pad with a random dummy key rather than a wallet-owned note.
+/// Like Vizor, the dummy spends that the IO Finalizer already signed lose both
+/// their signature and `alpha`; only the real spend keeps `alpha` for the
+/// signer (see Vizor's `batch_redaction_elides_verified_fields_and_signs_identically`).
 pub(crate) fn vizor_compact_view(pczt: Pczt) -> Pczt {
+    let preauthorized = pczt
+        .ironwood()
+        .actions()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, action)| action.spend().spend_auth_sig().is_some().then_some(index))
+        .collect::<Vec<_>>();
+    assert!(
+        !preauthorized.is_empty(),
+        "the IO finalizer pre-signs the padding spend"
+    );
     Redactor::new(pczt)
         .redact_ironwood_with(|mut bundle| {
             bundle.clear_zkproof();
@@ -219,6 +231,12 @@ pub(crate) fn vizor_compact_view(pczt: Pczt) -> Pczt {
                 action.clear_spend_witness();
                 action.clear_spend_fvk();
             });
+            for &index in &preauthorized {
+                bundle.redact_action(index, |mut action| {
+                    action.clear_spend_auth_sig();
+                    action.clear_spend_alpha();
+                });
+            }
             bundle.compact_resolvable_fields();
             bundle.clear_anchor();
         })
