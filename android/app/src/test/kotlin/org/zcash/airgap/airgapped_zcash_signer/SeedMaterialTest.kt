@@ -101,13 +101,4 @@ class SeedMaterialTest {
         }
     }
 
-    @Test fun legacyPresenceIsDetectedFromCiphertextMetadataWithoutDecryption() {
-        val keysets = setOf("__androidx_security_crypto_encrypted_prefs_key_keyset__",
-            "__androidx_security_crypto_encrypted_prefs_value_keyset__")
-        assertFalse(LegacyStorage.hasRecord(emptySet()))
-        assertFalse(LegacyStorage.hasRecord(keysets))
-        assertTrue(LegacyStorage.hasRecord(keysets + "opaque-encrypted-record-name"))
-        assertTrue(LegacyStorage.hasRecord(setOf(
-            "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg_zcash_testnet_mnemonic_v1")))
-    }
 }

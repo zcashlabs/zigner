@@ -18,7 +18,7 @@ void main() {
       // Only non-secret capability information is printed; no existing signer is read or replaced.
       // ignore: avoid_print
       print(
-        'Vault hardware: ${status.protection}; existing signer: ${status.hasSigner}; legacy: ${status.hasLegacySigner}',
+        'Vault hardware: ${status.protection}; existing signer: ${status.hasSigner}',
       );
       if (const bool.fromEnvironment('REQUIRE_DEVICE_UI')) {
         final deadline = DateTime.now().add(const Duration(seconds: 60));
@@ -44,7 +44,7 @@ void main() {
       await tester.pumpWidget(const SignerApp());
       await tester.pumpAndSettle();
       expect(find.text('Zigner'), findsOneWidget);
-      if (!status.hasSigner && !status.hasLegacySigner) {
+      if (!status.hasSigner) {
         expect(find.text('Get started'), findsOneWidget);
         await tester.tap(find.text('Get started'));
         await tester.pumpAndSettle();
@@ -61,7 +61,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Create a new signer'), findsOneWidget);
         expect(find.text('I have a recovery phrase'), findsOneWidget);
-      } else if (!status.hasLegacySigner) {
+      } else {
         expect(find.text('Unlock to open signer'), findsOneWidget);
       }
     },

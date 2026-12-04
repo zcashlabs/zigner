@@ -30,7 +30,6 @@ void main() {
       false,
       reason: 'Use a fresh isolated self-test installation.',
     );
-    expect(before.hasLegacySigner, false);
     expect(before.ready, true, reason: before.error);
     expect(before.protection, anyOf('strongbox', 'tee'));
     await tester.pumpWidget(const SignerApp());

@@ -66,19 +66,17 @@ internal class SeedVaultChannel(private val activity: MainActivity) : MethodChan
                     }
                     "status" -> {
                         val exists = file.baseFile.exists()
-                        val legacy = LegacyStorage.hasRecord(activity.getSharedPreferences(
-                            LegacyStorage.preferences, android.content.Context.MODE_PRIVATE).all.keys)
                         try {
                             requireDeviceLock()
                             val info = keyInfo(key(create = !exists))
                             verifyKey(info)
                             success(result, mapOf("hasSigner" to exists, "ready" to true,
-                                "protection" to protection(info), "hasLegacySigner" to legacy,
+                                "protection" to protection(info),
                                 "backupChecked" to metadata.getBoolean("backupChecked", false),
                                 "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
                         } catch (e: Exception) {
                             success(result, mapOf("hasSigner" to exists, "ready" to false,
-                                "protection" to "unavailable", "error" to safeMessage(e), "hasLegacySigner" to legacy,
+                                "protection" to "unavailable", "error" to safeMessage(e),
                                 "backupChecked" to metadata.getBoolean("backupChecked", false),
                                 "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
                         }

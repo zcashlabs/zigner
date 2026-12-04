@@ -83,7 +83,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
       if (status == null) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
-      if (status.hasSigner && status.ready && !status.hasLegacySigner) {
+      if (status.hasSigner && status.ready) {
         if (!_unlocked) {
           return UnlockScreen(
             onUnlocked: () => setState(() => _unlocked = true),

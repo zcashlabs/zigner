@@ -1,13 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class VaultStatus {
   const VaultStatus({
     required this.hasSigner,
     required this.ready,
     required this.protection,
-    this.hasLegacySigner = false,
     this.error,
     this.backupChecked = false,
     this.internetPermission = true,
@@ -15,7 +13,6 @@ class VaultStatus {
   final bool hasSigner;
   final bool ready;
   final String protection;
-  final bool hasLegacySigner;
   final String? error;
   final bool backupChecked, internetPermission;
   String get protectionLabel => switch (protection) {
@@ -58,7 +55,6 @@ class RecoveryDraft {
 }
 
 /// Native Android owns generation, encrypted storage and authenticated unlocking.
-/// The old storage plugin is used only to preserve/upgrade prototype signers.
 class SeedVault {
   const SeedVault();
   static const channel = MethodChannel('org.zcash.zigner/seed_vault');
@@ -110,10 +106,6 @@ class SeedVault {
   ]) => _serial(
     () => channel.invokeMapMethod<String, dynamic>(method, arguments),
   );
-  static const _legacyKey = 'zcash_testnet_mnemonic_v1';
-  static const _legacy = FlutterSecureStorage(
-    aOptions: AndroidOptions(resetOnError: false, migrateWithBackup: true),
-  );
 
   Future<VaultStatus> status() async {
     final data = await _map('status');
@@ -127,8 +119,6 @@ class SeedVault {
       error: data['error'] as String?,
       backupChecked: data['backupChecked'] == true,
       internetPermission: data['internetPermission'] != false,
-      // Native inspects ciphertext metadata without initializing the old plugin.
-      hasLegacySigner: data['hasLegacySigner'] == true,
     );
   }
 
@@ -208,32 +198,7 @@ class SeedVault {
       seed.fillRange(0, seed.length, 0);
       throw StateError('Android could not unlock the signer.');
     }
-    // Only retire the old copy after an authenticated read of the new vault.
-    try {
-      final state = await _map('status');
-      if (state?['hasLegacySigner'] == true) {
-        await _legacy.delete(key: _legacyKey);
-      }
-    } catch (_) {
-      seed.fillRange(0, seed.length, 0);
-      throw StateError(
-        'The old signer copy could not be removed. Retry the upgrade.',
-      );
-    }
     return seed;
-  }
-
-  Future<void> upgradeLegacy() async {
-    // Resume safely if saving succeeded but the second authentication was cancelled.
-    final state = await _map('status');
-    if (state?['hasSigner'] != true) {
-      final phrase = await _legacy.read(key: _legacyKey);
-      if (phrase == null) throw StateError('No prototype signer was found.');
-      await prepareImport(phrase);
-      await save();
-    }
-    final seed = await readSeed();
-    seed.fillRange(0, seed.length, 0);
   }
 }
 
