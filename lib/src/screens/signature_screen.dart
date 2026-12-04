@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../rust/api/vizor.dart';
+import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/animated_ur_qr.dart';
 
 class SignatureScreen extends StatelessWidget {
   const SignatureScreen({super.key, required this.signature});
-  final SignedBatch signature;
+  final SignedBatchResult signature;
   @override
   Widget build(BuildContext context) => SignerPage(
     header: const Row(

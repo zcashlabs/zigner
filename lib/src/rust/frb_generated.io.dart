@@ -50,9 +50,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
-  SignedBatch dco_decode_signed_batch(dynamic raw);
-
-  @protected
   TransactionReview dco_decode_transaction_review(dynamic raw);
 
   @protected
@@ -96,9 +93,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
-
-  @protected
-  SignedBatch sse_decode_signed_batch(SseDeserializer deserializer);
 
   @protected
   TransactionReview sse_decode_transaction_review(SseDeserializer deserializer);
@@ -153,9 +147,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_signed_batch(SignedBatch self, SseSerializer serializer);
 
   @protected
   void sse_encode_transaction_review(

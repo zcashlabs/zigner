@@ -6,7 +6,7 @@ import org.junit.Test
 class BackupPolicyTest {
     private fun denied(operation: () -> Unit) {
         try { operation(); fail("An unverified backup was allowed outside an explicit debug skip.") }
-        catch (_: IllegalStateException) { }
+        catch (_: VaultUserError) { }
     }
 
     @Test fun skipRequiresBothDebugVariantAndDebuggableBuild() {

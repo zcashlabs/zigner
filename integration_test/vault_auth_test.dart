@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:airgapped_zcash_signer/src/app.dart';
+import 'package:airgapped_zcash_signer/src/rust/api/vizor.dart';
 import 'package:airgapped_zcash_signer/src/rust/frb_generated.dart';
 import 'package:airgapped_zcash_signer/src/security/seed_vault.dart';
 import 'package:flutter/material.dart';
@@ -8,12 +9,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'vault_fixtures.dart';
+
 // Run only in the separate .vault_test debug application. The public BIP-39
 // vector below must never be used in the ordinary app or for funds.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(RustLib.init);
-  testWidgets('real StrongBox authentication saves and reads the correct seed', (
+  testWidgets('real StrongBox authentication saves, exports and signs through JNI', (
     tester,
   ) async {
     final identity = await SeedVault.channel.invokeMethod<String>(
@@ -97,45 +100,56 @@ void main() {
     ); // Import is not a paper-backup verification.
     // ignore: avoid_print
     print(
-      'SELF_TEST_SAVE_PASSED: ${saved.protection}. A second Android prompt verifies decryption.',
+      'SELF_TEST_SAVE_PASSED: ${saved.protection}. Two more prompts verify export and signing.',
     );
-    Uint8List? seed;
-    Object? readError;
-    var readDone = false;
-    unawaited(
-      const SeedVault().readSeed().then(
-        (value) {
-          seed = value;
-          readDone = true;
-        },
-        onError: (Object e) {
-          readError = e;
-          readDone = true;
-        },
-      ),
-    );
-    await until(() => readDone, 'Reading the saved signer');
-    expect(
-      readError,
-      isNull,
-      reason: 'Authenticated decryption must succeed after saving.',
-    );
-    final expected =
-        'c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04';
-    try {
-      expect(
-        seed,
-        orderedEquals([
-          for (var i = 0; i < expected.length; i += 2)
-            int.parse(expected.substring(i, i + 2), radix: 16),
-        ]),
+    Future<T> authenticated<T>(Future<T> Function() call, String phase) async {
+      T? value;
+      Object? error;
+      var done = false;
+      unawaited(
+        call().then(
+          (v) {
+            value = v;
+            done = true;
+          },
+          onError: (Object e) {
+            error = e;
+            done = true;
+          },
+        ),
       );
-    } finally {
-      seed?.fillRange(0, seed!.length, 0);
+      await until(() => done, phase);
+      expect(error, isNull, reason: '$phase must succeed after saving.');
+      return value as T;
     }
+
+    // ignore: avoid_print
+    print('SELF_TEST_EXPORT_PROMPT: authenticate to export the viewing key.');
+    final parts = await authenticated(
+      () => const SeedVault().exportAccount(),
+      'Exporting the viewing key',
+    );
+    expect(parts, goldenExportParts);
     // ignore: avoid_print
     print(
-      'SELF_TEST_ROUND_TRIP_PASSED: authenticated AES-GCM save/read matches the public BIP-39 vector.',
+      'SELF_TEST_EXPORT_PASSED: the JNI export matches the golden UR parts.',
     );
+
+    final cbor = Uint8List.fromList([
+      for (var i = 0; i < signBatchFixtureHex.length; i += 2)
+        int.parse(signBatchFixtureHex.substring(i, i + 2), radix: 16),
+    ]);
+    final review = inspectVizorBatch(cbor: cbor);
+    // ignore: avoid_print
+    print('SELF_TEST_SIGN_PROMPT: authenticate to sign the fixture batch.');
+    final signed = await authenticated(
+      () => const SeedVault().signBatch(cbor, review.requestDigest),
+      'Signing the fixture batch',
+    );
+    expect(signed.requestIdHex, signBatchFixtureRequestIdHex);
+    expect(signed.signatureCount, 1);
+    expect(signed.urParts, isNotEmpty);
+    // ignore: avoid_print
+    print('SELF_TEST_SIGN_PASSED: the JNI signer signed the fixture batch.');
   });
 }

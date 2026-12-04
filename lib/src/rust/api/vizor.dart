@@ -7,9 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `decode_batch`, `encode_ur_parts`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ScanSession`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `decode_batch`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `reject_unreviewable_pools`, `response_fragments`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verified_outputs`, `verify_action_output`, `verify_bundle_outputs`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ScanSession`, `SignedBatch`, `SpendPlan`, `VerifiedOutput`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 void resetVizorScan() => RustLib.instance.api.crateApiVizorResetVizorScan();
 
@@ -18,26 +18,6 @@ UrScanProgress receiveVizorUrPart({required String part_}) =>
 
 BatchReview inspectVizorBatch({required List<int> cbor}) =>
     RustLib.instance.api.crateApiVizorInspectVizorBatch(cbor: cbor);
-
-SignedBatch signVizorBatch({
-  required List<int> cbor,
-  required List<int> seed,
-  required int accountIndex,
-}) => RustLib.instance.api.crateApiVizorSignVizorBatch(
-  cbor: cbor,
-  seed: seed,
-  accountIndex: accountIndex,
-);
-
-List<String> exportTestnetAccount({
-  required List<int> seed,
-  required int accountIndex,
-  required String name,
-}) => RustLib.instance.api.crateApiVizorExportTestnetAccount(
-  seed: seed,
-  accountIndex: accountIndex,
-  name: name,
-);
 
 class BatchReview {
   final String requestIdHex;
@@ -84,31 +64,6 @@ class BatchReview {
           outputs == other.outputs &&
           requestDigest == other.requestDigest &&
           warnings == other.warnings;
-}
-
-class SignedBatch {
-  final String requestIdHex;
-  final int signatureCount;
-  final List<String> urParts;
-
-  const SignedBatch({
-    required this.requestIdHex,
-    required this.signatureCount,
-    required this.urParts,
-  });
-
-  @override
-  int get hashCode =>
-      requestIdHex.hashCode ^ signatureCount.hashCode ^ urParts.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is SignedBatch &&
-          runtimeType == other.runtimeType &&
-          requestIdHex == other.requestIdHex &&
-          signatureCount == other.signatureCount &&
-          urParts == other.urParts;
 }
 
 class UrScanProgress {

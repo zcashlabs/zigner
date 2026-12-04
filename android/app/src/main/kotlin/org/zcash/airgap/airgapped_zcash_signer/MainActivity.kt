@@ -21,9 +21,13 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        vault = SeedVaultChannel(this)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.zcash.zigner/seed_vault")
-            .setMethodCallHandler(vault)
+        vault = SeedVaultChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        if (BuildConfig.VAULT_SELF_TEST) {
+            // Exists only in the isolated self-test variant (src/vaultTest).
+            Class.forName("org.zcash.airgap.airgapped_zcash_signer.SelfTestChannel")
+                .getMethod("register", FlutterActivity::class.java, io.flutter.plugin.common.BinaryMessenger::class.java)
+                .invoke(null, this, flutterEngine.dartExecutor.binaryMessenger)
+        }
         cameraPermission = CameraPermission(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.zcash.zigner/camera_permission")
             .setMethodCallHandler(cameraPermission)
@@ -39,7 +43,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); vault?.onForeground() }
+    override fun onStart() { super.onStart(); vault?.onForeground(this) }
     override fun onStop() { vault?.onBackground(); super.onStop() }
     override fun onDestroy() { vault?.close(); super.onDestroy() }
 

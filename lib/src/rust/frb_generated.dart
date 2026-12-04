@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1244433349;
+  int get rustContentHash => -1076229649;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -86,12 +86,6 @@ abstract class RustLibApi extends BaseApi {
     required String requestDigest,
   });
 
-  List<String> crateApiVizorExportTestnetAccount({
-    required List<int> seed,
-    required int accountIndex,
-    required String name,
-  });
-
   Future<void> crateApiSimpleInitApp();
 
   TransactionReview crateApiSimpleInspectDemoRequest({required String payload});
@@ -101,12 +95,6 @@ abstract class RustLibApi extends BaseApi {
   UrScanProgress crateApiVizorReceiveVizorUrPart({required String part_});
 
   void crateApiVizorResetVizorScan();
-
-  SignedBatch crateApiVizorSignVizorBatch({
-    required List<int> cbor,
-    required List<int> seed,
-    required int accountIndex,
-  });
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -146,38 +134,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  List<String> crateApiVizorExportTestnetAccount({
-    required List<int> seed,
-    required int accountIndex,
-    required String name,
-  }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_list_prim_u_8_loose(seed, serializer);
-          sse_encode_u_32(accountIndex, serializer);
-          sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_list_String,
-          decodeErrorData: sse_decode_String,
-        ),
-        constMeta: kCrateApiVizorExportTestnetAccountConstMeta,
-        argValues: [seed, accountIndex, name],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiVizorExportTestnetAccountConstMeta =>
-      const TaskConstMeta(
-        debugName: "export_testnet_account",
-        argNames: ["seed", "accountIndex", "name"],
-      );
-
-  @override
   Future<void> crateApiSimpleInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -186,7 +142,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 2,
             port: port_,
           );
         },
@@ -213,7 +169,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(payload, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_transaction_review,
@@ -239,7 +195,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_list_prim_u_8_loose(cbor, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_batch_review,
@@ -262,7 +218,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(part_, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ur_scan_progress,
@@ -287,7 +243,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -302,38 +258,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiVizorResetVizorScanConstMeta =>
       const TaskConstMeta(debugName: "reset_vizor_scan", argNames: []);
-
-  @override
-  SignedBatch crateApiVizorSignVizorBatch({
-    required List<int> cbor,
-    required List<int> seed,
-    required int accountIndex,
-  }) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_list_prim_u_8_loose(cbor, serializer);
-          sse_encode_list_prim_u_8_loose(seed, serializer);
-          sse_encode_u_32(accountIndex, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_signed_batch,
-          decodeErrorData: sse_decode_String,
-        ),
-        constMeta: kCrateApiVizorSignVizorBatchConstMeta,
-        argValues: [cbor, seed, accountIndex],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiVizorSignVizorBatchConstMeta =>
-      const TaskConstMeta(
-        debugName: "sign_vizor_batch",
-        argNames: ["cbor", "seed", "accountIndex"],
-      );
 
   @protected
   String dco_decode_String(dynamic raw) {
@@ -406,19 +330,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
-  }
-
-  @protected
-  SignedBatch dco_decode_signed_batch(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
-    return SignedBatch(
-      requestIdHex: dco_decode_String(arr[0]),
-      signatureCount: dco_decode_u_32(arr[1]),
-      urParts: dco_decode_list_String(arr[2]),
-    );
   }
 
   @protected
@@ -575,19 +486,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  SignedBatch sse_decode_signed_batch(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_requestIdHex = sse_decode_String(deserializer);
-    var var_signatureCount = sse_decode_u_32(deserializer);
-    var var_urParts = sse_decode_list_String(deserializer);
-    return SignedBatch(
-      requestIdHex: var_requestIdHex,
-      signatureCount: var_signatureCount,
-      urParts: var_urParts,
-    );
-  }
-
-  @protected
   TransactionReview sse_decode_transaction_review(
     SseDeserializer deserializer,
   ) {
@@ -741,14 +639,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_list_prim_u_8_strict(self, serializer);
     }
-  }
-
-  @protected
-  void sse_encode_signed_batch(SignedBatch self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.requestIdHex, serializer);
-    sse_encode_u_32(self.signatureCount, serializer);
-    sse_encode_list_String(self.urParts, serializer);
   }
 
   @protected

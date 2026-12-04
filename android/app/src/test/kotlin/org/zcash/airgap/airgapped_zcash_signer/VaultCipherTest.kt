@@ -64,4 +64,15 @@ class VaultCipherTest {
             assertEquals(listOf("init:$mode", "aad", "finish"), trace.events)
         }
     }
+
+    @Test fun unlockProofOnlyEverInitializesForEncryption() {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val trace = Trace()
+        val proof = VaultCipher.unlockProof(key, AuthPerUseCipher(trace))
+        assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}"), trace.events)
+        trace.authorized = true
+        VaultCipher.completeUnlockProof(proof)
+        assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}", "aad", "finish"), trace.events)
+        assertFalse(trace.events.contains("init:${Cipher.DECRYPT_MODE}"))
+    }
 }

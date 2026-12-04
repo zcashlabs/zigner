@@ -1,0 +1,268 @@
+package org.zcash.airgap.airgapped_zcash_signer
+
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** A reply to Flutter; production wraps `MethodChannel.Result`. */
+internal interface Reply {
+    fun success(value: Any?)
+    fun error(code: String, message: String)
+    fun notImplemented()
+}
+
+/** Cancels one operation's system prompt. */
+internal fun interface Cancellable {
+    fun cancel()
+}
+
+internal sealed class Outcome {
+    class Success(val value: Any?) : Outcome()
+    class Failure(val code: String, val message: String) : Outcome()
+    object Interrupted : Outcome()
+    object NotImplemented : Outcome()
+}
+
+/** Thrown on the worker when an export or signing operation may no longer proceed. */
+internal class Interrupted : RuntimeException()
+
+internal class Operation(
+    val id: Int,
+    val method: String,
+    /** Dart's sequence token, echoed in `authorizationEnded`. */
+    val opId: Int?,
+    val reply: Reply,
+    /** Elapsed-realtime deadline; `Long.MAX_VALUE` for operations without one. */
+    val deadline: Long,
+) {
+    val exportSign = method in OperationGate.EXPORT_SIGN
+    val authenticated = method in OperationGate.AUTHENTICATED
+
+    /** Written on the main thread, read by the worker. */
+    val valid = AtomicBoolean(true)
+
+    // Owned by the main thread.
+    internal var phase = Phase.RESERVED
+    internal var signal: Cancellable? = null
+    internal var parked: Parked? = null
+    internal var authorizationEnded = false
+    internal var completed = false
+
+    /** The worker's admission check: still valid and within the deadline. */
+    fun admissible(now: Long) = valid.get() && now <= deadline
+
+    enum class Phase { RESERVED, PROMPTING, PARKED, RUNNING }
+
+    class Parked(val authorized: Any, val activity: Any?, val deadline: Long)
+}
+
+/**
+ * The single-operation reservation and the post-authorization cancellation of
+ * export and signing. All state is owned by the main thread; the worker only
+ * reads `Operation.valid` and the deadline.
+ *
+ * - Only `complete` for the current operation releases the reservation, so a
+ *   stale callback, timeout or worker result can never clear a newer one.
+ * - Export and signing start work only while Zigner is in the foreground. A
+ *   stop, close or deadline after authorization invalidates the operation, and
+ *   invalidation takes precedence over both success and failure: the reply is
+ *   `VAULT_INTERRUPTED`.
+ * - `authorizationEnded` is sent exactly once per authenticated operation, when
+ *   the prompt interval ends (before any decrypt), so Dart never waits for the
+ *   reply to know the prompt is over.
+ */
+internal class OperationGate(
+    private val clock: () -> Long,
+    private val schedule: (delayMillis: Long, task: Runnable) -> Unit,
+    private val authorizationEndedSignal: (opId: Int, authorized: Boolean) -> Unit,
+    private val dispatch: (Operation, authorized: Any) -> Unit,
+) {
+    var current: Operation? = null
+        private set
+    private var nextId = 0
+    private var foreground = true
+    private var activity: Any? = null
+    private var closed = false
+
+    val prompting get() = current?.phase == Operation.Phase.PROMPTING
+    val isForeground get() = foreground
+
+    /** Reserves the single operation slot, or returns null if busy. */
+    fun reserve(method: String, opId: Int?, reply: Reply): Operation? {
+        if (current != null || closed) return null
+        val exportSign = method in EXPORT_SIGN
+        val op = Operation(++nextId, method, opId, reply,
+            if (exportSign) clock() + OPERATION_BUDGET_MILLIS else Long.MAX_VALUE)
+        current = op
+        if (exportSign) schedule(OPERATION_BUDGET_MILLIS, Runnable { expire(op) })
+        return op
+    }
+
+    private fun admissible(op: Operation) = current === op && !op.completed && op.admissible(clock())
+
+    /** Before showing a prompt. Returns false if the operation was completed instead. */
+    fun beginPrompt(op: Operation, signal: Cancellable): Boolean {
+        if (current !== op || op.completed) return false
+        when {
+            closed || !admissible(op) -> complete(op, Outcome.Interrupted)
+            !foreground -> complete(op, Outcome.Failure("VAULT_ERROR", RETURN_TO_ZIGNER))
+            else -> {
+                op.signal = signal
+                op.phase = Operation.Phase.PROMPTING
+                return true
+            }
+        }
+        return false
+    }
+
+    fun authenticationSucceeded(op: Operation, authorized: Any, deviceCredential: Boolean) {
+        if (current !== op || op.completed) return
+        op.signal = null
+        if (!op.exportSign) return start(op, authorized)
+        when {
+            !admissible(op) -> complete(op, Outcome.Interrupted)
+            foreground -> start(op, authorized)
+            // Returning from the device-credential screen stops the Activity;
+            // hold the authorization until Zigner is visible again.
+            deviceCredential -> {
+                val deadline = minOf(op.deadline, clock() + PARK_MILLIS)
+                op.parked = Operation.Parked(authorized, activity, deadline)
+                op.phase = Operation.Phase.PARKED
+                schedule(maxOf(0L, deadline - clock()), Runnable { parkingExpired(op) })
+            }
+            else -> {
+                op.valid.set(false)
+                complete(op, Outcome.Interrupted)
+            }
+        }
+    }
+
+    fun authenticationError(op: Operation) {
+        if (current !== op || op.completed) return
+        op.signal = null
+        complete(op, Outcome.Failure("AUTH_CANCELLED", AUTH_CANCELLED_MESSAGE))
+    }
+
+    fun foreground(activity: Any) {
+        foreground = true
+        this.activity = activity
+        val op = current ?: return
+        val parked = op.parked ?: return
+        op.parked = null
+        if (admissible(op) && parked.activity === activity && clock() <= parked.deadline) {
+            start(op, parked.authorized)
+        } else {
+            op.valid.set(false)
+            complete(op, Outcome.Interrupted)
+        }
+    }
+
+    fun background() {
+        foreground = false
+        val op = current ?: return
+        if (op.exportSign && (op.phase == Operation.Phase.PARKED || op.phase == Operation.Phase.RUNNING)) {
+            op.valid.set(false)
+        }
+    }
+
+    fun close() {
+        closed = true
+        val op = current ?: return
+        op.valid.set(false)
+        complete(op, Outcome.Interrupted)
+    }
+
+    private fun start(op: Operation, authorized: Any) {
+        op.phase = Operation.Phase.RUNNING
+        endAuthorization(op, true)
+        dispatch(op, authorized)
+    }
+
+    private fun parkingExpired(op: Operation) {
+        if (current !== op || op.completed || op.parked == null) return
+        op.valid.set(false)
+        complete(op, Outcome.Interrupted)
+    }
+
+    private fun expire(op: Operation) {
+        if (current !== op || op.completed) return
+        op.valid.set(false)
+        complete(op, Outcome.Interrupted)
+    }
+
+    private fun endAuthorization(op: Operation, authorized: Boolean) {
+        if (!op.authenticated || op.authorizationEnded) return
+        op.authorizationEnded = true
+        // After close the Flutter engine is gone; there is no one to tell.
+        if (!closed) op.opId?.let { authorizationEndedSignal(it, authorized) }
+    }
+
+    /** The only reply path. Runs once per operation, on the main thread. */
+    fun complete(op: Operation, outcome: Outcome) {
+        if (op.completed) return
+        val interrupted = op.exportSign && (closed || !admissible(op))
+        op.completed = true
+        op.valid.set(false)
+        op.signal?.cancel()
+        op.signal = null
+        op.parked = null
+        // Release the reservation before replying, exactly once.
+        if (current === op) current = null
+        endAuthorization(op, false)
+        if (closed) return
+        val delivered = if (interrupted) Outcome.Interrupted else outcome
+        try {
+            when (delivered) {
+                is Outcome.Success -> op.reply.success(
+                    if (op.exportSign && delivered.value != null) ExportSignReply(delivered.value) else delivered.value)
+                is Outcome.Failure -> op.reply.error(delivered.code, delivered.message)
+                Outcome.Interrupted -> op.reply.error("VAULT_INTERRUPTED", INTERRUPTED_MESSAGE)
+                Outcome.NotImplemented -> op.reply.notImplemented()
+            }
+        } catch (_: Throwable) {
+            // Never retried: the reply may already be partly submitted.
+        }
+    }
+
+    companion object {
+        val EXPORT_SIGN = setOf("exportAccount", "signBatch")
+        val AUTHENTICATED = setOf("save", "unlock", "practiceBackup", "erase", "exportAccount", "signBatch")
+        const val OPERATION_BUDGET_MILLIS = 150_000L
+        const val PARK_MILLIS = 15_000L
+        const val RETURN_TO_ZIGNER = "Return to Zigner before unlocking your signer."
+        const val AUTH_CANCELLED_MESSAGE = "Authentication was cancelled or unavailable. Your signer has not been unlocked."
+        const val INTERRUPTED_MESSAGE = "Zigner was locked because you left it. Nothing was signed or exported. Unlock and try again."
+    }
+}
+
+/** A validated signing request: non-secret, fully allocated before the prompt. */
+internal class SignRequest(val cbor: ByteArray, val digest: ByteArray)
+
+/**
+ * The single worker path for export and signing: decrypt, then hand the
+ * plaintext straight to Rust. Admission is checked before decrypting and
+ * again before the JNI call.
+ */
+internal class ExportSignWorker(
+    private val decrypt: (authorized: Any, ciphertext: ByteArray) -> ByteArray,
+    private val native: NativeSignerApi,
+    private val clock: () -> Long,
+    private val failureMessage: (Throwable) -> String,
+) {
+    fun run(op: Operation, authorized: Any, ciphertext: ByteArray, request: SignRequest?): Outcome {
+        var plaintext: ByteArray? = null
+        return try {
+            if (!op.admissible(clock())) throw Interrupted()
+            plaintext = decrypt(authorized, ciphertext)
+            if (!op.admissible(clock())) throw Interrupted()
+            Outcome.Success(
+                if (request == null) NativeResults.parts(native.exportAccount(plaintext, 0))
+                else NativeResults.signed(native.signBatch(plaintext, request.cbor, request.digest, 0)))
+        } catch (_: Interrupted) {
+            Outcome.Interrupted
+        } catch (error: Throwable) {
+            Outcome.Failure("VAULT_ERROR", failureMessage(error))
+        } finally {
+            // Fallback: the native call already zeroed it.
+            plaintext?.fill(0)
+        }
+    }
+}

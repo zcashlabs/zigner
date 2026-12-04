@@ -120,7 +120,7 @@ pub fn create_demo_signature(request_digest: String) -> Result<DemoSignature, St
 
 #[flutter_rust_bridge::frb(init)]
 pub fn init_app() {
-    flutter_rust_bridge::setup_default_user_utils();
+    crate::runtime_init::init();
 }
 
 #[cfg(test)]

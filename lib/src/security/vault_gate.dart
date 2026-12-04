@@ -20,10 +20,12 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SeedVault.authenticationCompleted.addListener(_authenticationFinished);
+    SeedVault.sessionInterrupted.addListener(_interrupted);
   }
 
   @override
   void dispose() {
+    SeedVault.sessionInterrupted.removeListener(_interrupted);
     SeedVault.authenticationCompleted.removeListener(_authenticationFinished);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -46,6 +48,13 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
     if (!_backgroundDuringAuthentication) return;
     _backgroundDuringAuthentication = false;
     if (!SeedVault.authenticationCompleted.value.succeeded) _lock();
+  }
+
+  /// Android discarded a result after authorization: lock unconditionally,
+  /// whether or not Flutter saw the app pause.
+  void _interrupted() {
+    _backgroundDuringAuthentication = false;
+    _lock();
   }
 
   void _lock() {

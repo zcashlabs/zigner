@@ -15,6 +15,19 @@ internal object VaultCipher {
     fun decrypt(key: SecretKey, iv: ByteArray, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
         cipher.apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) }
 
+    /**
+     * Unlock gates only the UI, so it never decrypts the vault: the prompt
+     * authorizes an encryption with the same auth-per-use vault key instead.
+     */
+    fun unlockProof(key: SecretKey, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
+        cipher.apply { init(Cipher.ENCRYPT_MODE, key) }
+
+    /** Uses the authorized unlock proof once on random bytes and discards the result. */
+    fun completeUnlockProof(cipher: Cipher) {
+        val random = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        completeAuthorized(cipher, random).fill(0)
+    }
+
     /** Call only inside the successful BiometricPrompt CryptoObject callback. */
     fun completeAuthorized(cipher: Cipher, input: ByteArray): ByteArray {
         cipher.updateAAD(VaultEnvelope.aad)

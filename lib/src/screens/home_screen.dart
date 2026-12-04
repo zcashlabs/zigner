@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../rust/api/vizor.dart';
@@ -29,13 +30,16 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(builder: (_) => const QrScannerScreen()),
     );
     if (payload == null || !mounted) return;
+    // One owned snapshot, read-only from here on: the bytes reviewed are the
+    // bytes sent for signing.
+    final cbor = Uint8List.fromList(payload).asUnmodifiableView();
     setState(() => _busy = true);
     try {
-      final review = inspectVizorBatch(cbor: payload);
+      final review = inspectVizorBatch(cbor: cbor);
       if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => ReviewScreen(review: review, cbor: payload),
+          builder: (_) => ReviewScreen(review: review, cbor: cbor),
         ),
       );
     } catch (e) {
@@ -51,10 +55,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => SettingsScreen(
-          onLock: widget.onLock,
-          onErased: widget.onErased,
-        ),
+        builder: (_) =>
+            SettingsScreen(onLock: widget.onLock, onErased: widget.onErased),
       ),
     );
     if (mounted) {
