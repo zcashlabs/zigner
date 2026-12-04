@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
 import 'package:airgapped_zcash_signer/src/rust/api/vizor.dart';
+import 'package:airgapped_zcash_signer/src/widgets/qr_camera.dart';
 
 class QrScannerScreen extends StatefulWidget {
   const QrScannerScreen({super.key});
@@ -21,10 +21,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
     resetVizorScan();
   }
 
-  void _onDetect(BarcodeCapture capture) {
-    if (_finishing || capture.barcodes.isEmpty) return;
-    final payload = capture.barcodes.first.rawValue;
-    if (payload == null || payload.isEmpty) return;
+  void _onCode(String payload) {
+    if (_finishing) return;
     try {
       final result = receiveVizorUrPart(part_: payload);
       if (!mounted) return;
@@ -65,21 +63,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              MobileScanner(
-                onDetect: _onDetect,
-                errorBuilder: (context, error) => const ColoredBox(
-                  color: SignerColors.surface,
-                  child: Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text(
-                        'Camera unavailable. Allow camera access in Android Settings, then return to scan.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              QrCamera(onCode: _onCode),
               IgnorePointer(
                 child: Padding(
                   padding: const EdgeInsets.all(20),

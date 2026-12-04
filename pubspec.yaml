@@ -37,7 +37,6 @@ dependencies:
   signer_core:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
-  mobile_scanner: ^7.4.2
   qr_flutter: ^4.1.0
   flutter_secure_storage: ^10.3.4
 

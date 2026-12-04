@@ -49,7 +49,6 @@ android {
     }
 
     defaultConfig.manifestPlaceholders["appLabel"] = "Zigner"
-
     sourceSets.getByName("test").resources.srcDir("src/main/res/raw")
 }
 
@@ -64,5 +63,10 @@ flutter {
 }
 
 dependencies {
+    // Open-source QR reading: CameraX frames decoded by ZXing (pure Java, no dependencies).
+    implementation("com.google.zxing:core:3.5.4")
+    implementation("androidx.camera:camera-camera2:1.6.1")
+    implementation("androidx.camera:camera-lifecycle:1.6.1")
+    implementation("androidx.camera:camera-view:1.6.1")
     testImplementation("junit:junit:4.13.2")
 }
