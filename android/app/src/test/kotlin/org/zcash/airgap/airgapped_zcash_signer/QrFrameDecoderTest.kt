@@ -123,11 +123,4 @@ class QrFrameDecoderTest {
         assertEquals(7, into.last().toInt())
         assertEquals(0, plane.position()) // The camera's buffer is left untouched.
     }
-
-    @Test fun diagnosticsNeverLogAPayload() {
-        assertEquals("part 12-9 (29 chars)", QrCameraView.partLabel("UR:ZCASH-SIGN-BATCH/12-9/LPBT"))
-        assertEquals("a code (32 chars)", QrCameraView.partLabel("UR:ZCASH-SIGN-BATCH/LPBTAHSBCXFH"))
-        assertEquals("a code (19 chars)", QrCameraView.partLabel("https://x.test/1-2/"))
-        assertEquals("a code (5 chars)", QrCameraView.partLabel("hello"))
-    }
 }

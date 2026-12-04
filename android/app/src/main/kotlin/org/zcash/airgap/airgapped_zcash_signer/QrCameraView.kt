@@ -11,6 +11,7 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -61,7 +62,12 @@ internal class QrCameraView(
     private var reader: ImageAnalysis? = null
     private var camera: Camera? = null
     private var issue: String? = null
-    private val stateObserver = Observer<CameraState> { state -> report(issueFor(state)) }
+    private val stateObserver = Observer<CameraState> { state ->
+        val error = state.error
+        val problem = error?.let { problemFor(it.code) }
+        if (problem != null && error.type == CameraState.ErrorType.CRITICAL) fail(problem)
+        else report(problem)
+    }
     @Volatile private var disposed = false
 
     // Touched only on the analysis thread.
@@ -102,13 +108,20 @@ internal class QrCameraView(
                 val selector = listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA)
                     .firstOrNull { provider.hasCamera(it) }
                 if (selector == null) {
-                    channel.invokeMethod("error", "This device has no camera Zigner can use.")
+                    fail("This device has no camera Zigner can use.")
                     return@addListener
                 }
-                val preview = Preview.Builder().build()
+                // Preview and analysis share one aspect ratio, so the centred square that is
+                // decoded covers the same field of view as the square viewfinder shows.
+                val preview = Preview.Builder()
+                    .setResolutionSelector(ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .build())
+                    .build()
                 preview.setSurfaceProvider(previewView.surfaceProvider)
                 val reader = ImageAnalysis.Builder()
                     .setResolutionSelector(ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(ResolutionStrategy(ANALYSIS_SIZE,
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                         .build())
@@ -124,27 +137,21 @@ internal class QrCameraView(
                 camera.cameraInfo.cameraState.observe(activity, stateObserver)
                 channel.invokeMethod("ready", mapOf("torch" to camera.cameraInfo.hasFlashUnit()))
             } catch (_: Exception) {
-                channel.invokeMethod("error", "The camera could not start.")
+                fail("The camera could not start.")
             }
         }, main)
     }
 
+    /** A problem CameraX may recover from: shown over the preview until the camera works again. */
     private fun report(message: String?) {
         if (disposed || message == issue) return
         issue = message
         channel.invokeMethod("issue", message)
     }
 
-    private fun issueFor(state: CameraState): String? = when (state.error?.code) {
-        null -> null
-        CameraState.ERROR_CAMERA_IN_USE, CameraState.ERROR_MAX_CAMERAS_IN_USE ->
-            "Another app is using the camera. Close it to scan."
-        CameraState.ERROR_CAMERA_DISABLED ->
-            "The camera is turned off on this device, for example by a device policy or a privacy setting."
-        CameraState.ERROR_DO_NOT_DISTURB_MODE_ENABLED ->
-            "Turn off Do Not Disturb to use the camera."
-        CameraState.ERROR_OTHER_RECOVERABLE_ERROR -> "The camera stopped. Retrying…"
-        else -> "The camera stopped working. Go back and try again."
+    /** The camera cannot continue: Dart replaces this view with the message and "Try again". */
+    private fun fail(message: String) {
+        if (!disposed) channel.invokeMethod("error", message)
     }
 
     private fun analyze(image: ImageProxy) {
@@ -165,6 +172,8 @@ internal class QrCameraView(
                 Log.d(TAG, "stats $report")
                 main.execute { if (!disposed) channel.invokeMethod("stats", report) }
             }
+        } catch (_: Exception) {
+            // CameraX does not catch analyzer exceptions; skip the frame instead of crashing.
         } finally {
             image.close()
         }
@@ -184,11 +193,24 @@ internal class QrCameraView(
 
     companion object {
         private const val TAG = "ZQR"
-        /** Scan diagnostics in debug and profile builds; profile builds show real-world speed. */
-        private val DIAGNOSTICS = BuildConfig.BUILD_TYPE != "release"
-        /** Enough pixels for a dense animated UR QR at arm's length, small enough to decode quickly. */
-        private val ANALYSIS_SIZE = Size(1280, 720)
+        /** Scan diagnostics in debug and profile builds only; any other build type stays quiet. */
+        private val DIAGNOSTICS = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "profile"
+        /**
+         * 4:3, like the preview. Enough pixels for a dense animated UR QR at arm's length
+         * (the centred 960x960 square is decoded), small enough to decode in about 20 ms.
+         */
+        private val ANALYSIS_SIZE = Size(1280, 960)
         private val SEQUENCE = Regex("\\d+-\\d+")
+
+        /** The message for a CameraX camera error code; critical errors end the session. */
+        internal fun problemFor(code: Int): String = when (code) {
+            CameraState.ERROR_CAMERA_IN_USE, CameraState.ERROR_MAX_CAMERAS_IN_USE ->
+                "Another app is using the camera. Close it to scan."
+            CameraState.ERROR_CAMERA_DISABLED ->
+                "The camera is turned off on this device, for example by a device policy or a privacy setting."
+            CameraState.ERROR_OTHER_RECOVERABLE_ERROR -> "The camera stopped. Retrying…"
+            else -> "The camera stopped working."
+        }
 
         /**
          * What diagnostics may log about a read: the part number of a multi-part UR

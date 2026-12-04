@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -12,7 +13,7 @@ import io.flutter.plugin.common.MethodChannel
 internal class CameraPermission(private val activity: MainActivity) : MethodChannel.MethodCallHandler {
     private var pending: MethodChannel.Result? = null
     private var rationaleBefore = false
-    private var unclearDenial = false
+    private var requestedAt = 0L
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -22,6 +23,7 @@ internal class CameraPermission(private val activity: MainActivity) : MethodChan
                 else -> {
                     pending = result
                     rationaleBefore = activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+                    requestedAt = SystemClock.elapsedRealtime()
                     activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CODE)
                 }
             }
@@ -42,9 +44,8 @@ internal class CameraPermission(private val activity: MainActivity) : MethodChan
             granted = grantResults.firstOrNull()?.let { it == PackageManager.PERMISSION_GRANTED },
             rationaleBefore = rationaleBefore,
             rationaleAfter = activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA),
-            unclearDenialBefore = unclearDenial,
+            answerMillis = SystemClock.elapsedRealtime() - requestedAt,
         )
-        unclearDenial = answer == Answer.UNCLEAR_DENIAL
         result.success(answer.status)
         return true
     }
@@ -55,31 +56,32 @@ internal class CameraPermission(private val activity: MainActivity) : MethodChan
     internal enum class Answer(val status: String) {
         GRANTED("granted"),
         DENIED("denied"),
-        /** Dismissed for the first time, or blocked earlier: Android cannot tell these apart. */
-        UNCLEAR_DENIAL("denied"),
         BLOCKED("blocked"),
     }
 
     companion object {
         private const val REQUEST_CODE = 0x5a51
 
+        /** Faster than anyone can read and dismiss a prompt: no prompt was shown. */
+        internal const val NO_PROMPT_MILLIS = 300L
+
         /**
-         * Android shows the rationale flag after one explicit denial and clears it once the
-         * prompt is blocked. Dismissing the first prompt and an already blocked prompt both
-         * leave it false, so a second such answer in a row is taken as blocked.
-         * [granted] is null when the prompt was cancelled without a result.
+         * Android sets the rationale flag after one explicit denial and clears it once the
+         * prompt is blocked. Dismissing the first prompt and asking while blocked both leave
+         * it false; a blocked request answers at once without showing a prompt, so the time
+         * to answer tells them apart. [granted] is null when the prompt was cancelled.
          */
         internal fun classify(
             granted: Boolean?,
             rationaleBefore: Boolean,
             rationaleAfter: Boolean,
-            unclearDenialBefore: Boolean,
+            answerMillis: Long,
         ): Answer = when {
             granted == true -> Answer.GRANTED
             granted == null || rationaleAfter -> Answer.DENIED
             rationaleBefore -> Answer.BLOCKED
-            unclearDenialBefore -> Answer.BLOCKED
-            else -> Answer.UNCLEAR_DENIAL
+            answerMillis < NO_PROMPT_MILLIS -> Answer.BLOCKED
+            else -> Answer.DENIED
         }
     }
 }

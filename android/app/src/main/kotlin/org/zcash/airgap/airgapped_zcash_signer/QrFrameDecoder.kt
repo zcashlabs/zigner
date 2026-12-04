@@ -53,6 +53,8 @@ internal class QrFrameDecoder {
             null
         } catch (_: RuntimeException) {
             null
+        } catch (_: StackOverflowError) {
+            null // Deeply nested data on a crafted code must not take the signer down.
         } finally {
             reader.reset()
         }

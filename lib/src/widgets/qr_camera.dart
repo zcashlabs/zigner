@@ -5,6 +5,9 @@ import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
 
 /// Live camera preview that reads QR codes on the device with ZXing
 /// (see `QrCameraView.kt`). Calls [onCode] once for each newly read text.
+///
+/// The preview is always square and centred: only the centred square of each
+/// camera frame is decoded, so that is all the user is shown.
 class QrCamera extends StatefulWidget {
   const QrCamera({super.key, required this.onCode});
 
@@ -62,6 +65,8 @@ class _QrCameraState extends State<QrCamera> {
       QrCamera.permissionChannel.invokeMethod<void>('openAppSettings');
 
   void _retry() => setState(() {
+    _camera?.setMethodCallHandler(null);
+    _camera = null;
     _access = _Access.granted;
     _failure = null;
     _issue = null;
@@ -69,11 +74,22 @@ class _QrCameraState extends State<QrCamera> {
     _torchOn = false;
   });
 
-  void _attach(int id) {
+  Future<void> _attach(int id) async {
+    _camera?.setMethodCallHandler(null);
     final camera = MethodChannel('${QrCamera.viewType}/$id');
     camera.setMethodCallHandler(_fromCamera);
     _camera = camera;
-    camera.invokeMethod<void>('start');
+    try {
+      await camera.invokeMethod<void>('start');
+    } on Exception {
+      // The view went away before it started, or the platform side is missing.
+      if (mounted && _camera == camera) {
+        setState(() {
+          _access = _Access.failed;
+          _failure = null;
+        });
+      }
+    }
   }
 
   Future<void> _fromCamera(MethodCall call) async {
@@ -108,7 +124,11 @@ class _QrCameraState extends State<QrCamera> {
   }
 
   @override
-  Widget build(BuildContext context) => switch (_access) {
+  Widget build(BuildContext context) => Center(
+    child: AspectRatio(aspectRatio: 1, child: _content()),
+  );
+
+  Widget _content() => switch (_access) {
     _Access.checking => const ColoredBox(color: SignerColors.surface),
     _Access.granted => Stack(
       fit: StackFit.expand,
