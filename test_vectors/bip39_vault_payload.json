@@ -1,0 +1,176 @@
+[
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "passphrase": "TREZOR",
+    "payload_hex": "10000000000000000000000000000000005452455a4f52",
+    "seed_hex": "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04"
+  },
+  {
+    "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+    "passphrase": "TREZOR",
+    "payload_hex": "107f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f5452455a4f52",
+    "seed_hex": "2e8905819b8723fe2c1d161860e5ee1830318dbf49a83bd451cfb8440c28bd6fa457fe1296106559a3c80937a1c1069be3a3a5bd381ee6260e8d9739fce1f607"
+  },
+  {
+    "mnemonic": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+    "passphrase": "TREZOR",
+    "payload_hex": "10808080808080808080808080808080805452455a4f52",
+    "seed_hex": "d71de856f81a8acc65e6fc851a38d4d7ec216fd0796d0a6827a3ad6ed5511a30fa280f12eb2e47ed2ac03b5c462a0358d18d69fe4f985ec81778c1b370b652a8"
+  },
+  {
+    "mnemonic": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+    "passphrase": "TREZOR",
+    "payload_hex": "10ffffffffffffffffffffffffffffffff5452455a4f52",
+    "seed_hex": "ac27495480225222079d7be181583751e86f571027b0497b5b5d11218e0a8a13332572917f0f8e5a589620c6f15b11c61dee327651a14c34e18231052e48c069"
+  },
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon agent",
+    "passphrase": "TREZOR",
+    "payload_hex": "180000000000000000000000000000000000000000000000005452455a4f52",
+    "seed_hex": "035895f2f481b1b0f01fcf8c289c794660b289981a78f8106447707fdd9666ca06da5a9a565181599b79f53b844d8a71dd9f439c52a3d7b3e8a79c906ac845fa"
+  },
+  {
+    "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal will",
+    "passphrase": "TREZOR",
+    "payload_hex": "187f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f5452455a4f52",
+    "seed_hex": "f2b94508732bcbacbcc020faefecfc89feafa6649a5491b8c952cede496c214a0c7b3c392d168748f2d4a612bada0753b52a1c7ac53c1e93abd5c6320b9e95dd"
+  },
+  {
+    "mnemonic": "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter always",
+    "passphrase": "TREZOR",
+    "payload_hex": "188080808080808080808080808080808080808080808080805452455a4f52",
+    "seed_hex": "107d7c02a5aa6f38c58083ff74f04c607c2d2c0ecc55501dadd72d025b751bc27fe913ffb796f841c49b1d33b610cf0e91d3aa239027f5e99fe4ce9e5088cd65"
+  },
+  {
+    "mnemonic": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo when",
+    "passphrase": "TREZOR",
+    "payload_hex": "18ffffffffffffffffffffffffffffffffffffffffffffffff5452455a4f52",
+    "seed_hex": "0cd6e5d827bb62eb8fc1e262254223817fd068a74b5b449cc2f667c3f1f985a76379b43348d952e2265b4cd129090758b3e3c2c49103b5051aac2eaeb890a528"
+  },
+  {
+    "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art",
+    "passphrase": "TREZOR",
+    "payload_hex": "2000000000000000000000000000000000000000000000000000000000000000005452455a4f52",
+    "seed_hex": "bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd3097170af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8"
+  },
+  {
+    "mnemonic": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+    "passphrase": "TREZOR",
+    "payload_hex": "207f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f5452455a4f52",
+    "seed_hex": "bc09fca1804f7e69da93c2f2028eb238c227f2e9dda30cd63699232578480a4021b146ad717fbb7e451ce9eb835f43620bf5c514db0f8add49f5d121449d3e87"
+  },
+  {
+    "mnemonic": "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless",
+    "passphrase": "TREZOR",
+    "payload_hex": "2080808080808080808080808080808080808080808080808080808080808080805452455a4f52",
+    "seed_hex": "c0c519bd0e91a2ed54357d9d1ebef6f5af218a153624cf4f2da911a0ed8f7a09e2ef61af0aca007096df430022f7a2b6fb91661a9589097069720d015e4e982f"
+  },
+  {
+    "mnemonic": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote",
+    "passphrase": "TREZOR",
+    "payload_hex": "20ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff5452455a4f52",
+    "seed_hex": "dd48c104698c30cfe2b6142103248622fb7bb0ff692eebb00089b32d22484e1613912f0a5b694407be899ffd31ed3992c456cdf60f5d4564b8ba3f05a69890ad"
+  },
+  {
+    "mnemonic": "ozone drill grab fiber curtain grace pudding thank cruise elder eight picnic",
+    "passphrase": "TREZOR",
+    "payload_hex": "109e885d952ad362caeb4efe34a8e91bd25452455a4f52",
+    "seed_hex": "274ddc525802f7c828d8ef7ddbcdc5304e87ac3535913611fbbfa986d0c9e5476c91689f9c8a54fd55bd38606aa6a8595ad213d4c9c9f9aca3fb217069a41028"
+  },
+  {
+    "mnemonic": "gravity machine north sort system female filter attitude volume fold club stay feature office ecology stable narrow fog",
+    "passphrase": "TREZOR",
+    "payload_hex": "186610b25967cdcca9d59875f5cb50b0ea75433311869e930b5452455a4f52",
+    "seed_hex": "628c3827a8823298ee685db84f55caa34b5cc195a778e52d45f59bcf75aba68e4d7590e101dc414bc1bbd5737666fbbef35d1f1903953b66624f910feef245ac"
+  },
+  {
+    "mnemonic": "hamster diagram private dutch cause delay private meat slide toddler razor book happy fancy gospel tennis maple dilemma loan word shrug inflict delay length",
+    "passphrase": "TREZOR",
+    "payload_hex": "2068a79eaca2324873eacc50cb9c6eca8cc68ea5d936f98787c60c7ebc74e6ce7c5452455a4f52",
+    "seed_hex": "64c87cde7e12ecf6704ab95bb1408bef047c22db4cc7491c4271d170a1b213d20b385bc1588d9c7b38f1b39d415665b8a9030c9ec653d75e65f847d8fc1fc440"
+  },
+  {
+    "mnemonic": "scheme spot photo card baby mountain device kick cradle pact join borrow",
+    "passphrase": "TREZOR",
+    "payload_hex": "10c0ba5a8e914111210f2bd131f3d5e08d5452455a4f52",
+    "seed_hex": "ea725895aaae8d4c1cf682c1bfd2d358d52ed9f0f0591131b559e2724bb234fca05aa9c02c57407e04ee9dc3b454aa63fbff483a8b11de949624b9f1831a9612"
+  },
+  {
+    "mnemonic": "horn tenant knee talent sponsor spell gate clip pulse soap slush warm silver nephew swap uncle crack brave",
+    "passphrase": "TREZOR",
+    "payload_hex": "186d9be1ee6ebd27a258115aad99b7317b9c8d28b6d76431c35452455a4f52",
+    "seed_hex": "fd579828af3da1d32544ce4db5c73d53fc8acc4ddb1e3b251a31179cdb71e853c56d2fcb11aed39898ce6c34b10b5382772db8796e52837b54468aeb312cfc3d"
+  },
+  {
+    "mnemonic": "panda eyebrow bullet gorilla call smoke muffin taste mesh discover soft ostrich alcohol speed nation flash devote level hobby quick inner drive ghost inside",
+    "passphrase": "TREZOR",
+    "payload_hex": "209f6a2878b2520799a44ef18bc7df394e7061a224d2c33cd015b157d7468698635452455a4f52",
+    "seed_hex": "72be8e052fc4919d2adf28d5306b5474b0069df35b02303de8c1729c9538dbb6fc2d731d5f832193cd9fb6aeecbc469594a70e3dd50811b5067f3b88b28c3e8d"
+  },
+  {
+    "mnemonic": "cat swing flag economy stadium alone churn speed unique patch report train",
+    "passphrase": "TREZOR",
+    "payload_hex": "1023db8160a31d3e0dca3688ed941adbf35452455a4f52",
+    "seed_hex": "deb5f45449e615feff5640f2e49f933ff51895de3b4381832b3139941c57b59205a42480c52175b6efcffaa58a2503887c1e8b363a707256bdd2b587b46541f5"
+  },
+  {
+    "mnemonic": "light rule cinnamon wrap drastic word pride squirrel upgrade then income fatal apart sustain crack supply proud access",
+    "passphrase": "TREZOR",
+    "payload_hex": "188197a4a47f0425faeaa69deebc05ca29c0a5b5cc76ceacc05452455a4f52",
+    "seed_hex": "4cbdff1ca2db800fd61cae72a57475fdc6bab03e441fd63f96dabd1f183ef5b782925f00105f318309a7e9c3ea6967c7801e46c8a58082674c860a37b93eda02"
+  },
+  {
+    "mnemonic": "all hour make first leader extend hole alien behind guard gospel lava path output census museum junior mass reopen famous sing advance salt reform",
+    "passphrase": "TREZOR",
+    "payload_hex": "20066dca1a2bb7e8a1db2832148ce9933eea0f3ac9548d793112d9a95c9407efad5452455a4f52",
+    "seed_hex": "26e975ec644423f4a4c4f4215ef09b4bd7ef924e85d1d17c4cf3f136c2863cf6df0a475045652c57eb5fb41513ca2a2d67722b77e954b4b3fc11f7590449191d"
+  },
+  {
+    "mnemonic": "vessel ladder alter error federal sibling chat ability sun glass valve picture",
+    "passphrase": "TREZOR",
+    "payload_hex": "10f30f8c1da665478f49b001d94c5fc4525452455a4f52",
+    "seed_hex": "2aaa9242daafcee6aa9d7269f17d4efe271e1b9a529178d7dc139cd18747090bf9d60295d0ce74309a78852a9caadf0af48aae1c6253839624076224374bc63f"
+  },
+  {
+    "mnemonic": "scissors invite lock maple supreme raw rapid void congress muscle digital elegant little brisk hair mango congress clump",
+    "passphrase": "TREZOR",
+    "payload_hex": "18c10ec20dc3cd9f652c7fac2f1230f7a3c828389a14392f055452455a4f52",
+    "seed_hex": "7b4a10be9d98e6cba265566db7f136718e1398c71cb581e1b2f464cac1ceedf4f3e274dc270003c670ad8d02c4558b2f8e39edea2775c9e232c7cb798b069e88"
+  },
+  {
+    "mnemonic": "void come effort suffer camp survey warrior heavy shoot primary clutch crush open amazing screen patrol group space point ten exist slush involve unfold",
+    "passphrase": "TREZOR",
+    "payload_hex": "20f585c11aec520db57dd353c69554b21a89b20fb0650966fa0a9d6f74fd989d8f5452455a4f52",
+    "seed_hex": "01f5bced59dec48e362f2c45b5de68b9fd6c92c6634f44d6d40aab69056506f0e35524a518034ddc1192e1dacd32c1ed3eaa3c3b131c88ed8e7e54c49a5d0998"
+  },
+  {
+    "mnemonic": "before slab path face tennis argue various cotton profit marble educate learn embrace student excess",
+    "passphrase": "TREZOR",
+    "payload_hex": "1414395e83a8cdf2173c6186abd0f51a3f6489aed35452455a4f52",
+    "seed_hex": "cd1e2e725df49495566a4a5054d1694737455c2ccbe06ec5020fb2940cb9c908f3a0108a779e7f4471ab5d9996c01cd5ff0c9d3dcb0f71f76838c25cd5bd5d4f"
+  },
+  {
+    "mnemonic": "brisk arctic pepper giant garden autumn balance crack record side embrace mom simple swarm hire again engine lake common rose crawl",
+    "passphrase": "TREZOR",
+    "payload_hex": "1c1c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de035452455a4f52",
+    "seed_hex": "dd0ee7fa720e623b94b906ec63c251fd4b0a91ca7c468db75043c22ff139034c7739dbc812b4cbb59f3922b7a3070907a707dc64413cf13897a83091f74c2b1b"
+  },
+  {
+    "mnemonic": "alter bicycle ecology travel tip second language famous utility frog leopard ride illness dad calm hurt summer piece whisper mercy autumn prize service myth",
+    "passphrase": "",
+    "payload_hex": "200762bd1873ce2984df3a95f04ba6015cb7126dc8237ed9348fea45a0fb56b10c",
+    "seed_hex": "c66bae7cd29e12e3465741aef121f6922f992eb9b3fdedc0886e68be6d0a6c4d69eb1f1341e62a327f0c0c6a0840eb9c76be99a530b6ed4e3c2176eeec6f5131"
+  },
+  {
+    "mnemonic": "alter bicycle ecology travel tip second language famous utility frog leopard reveal",
+    "passphrase": "café Å① pass",
+    "payload_hex": "100762bd1873ce2984df3a95f04ba6015c63616665cc812041cc8a312070617373",
+    "seed_hex": "99a6bf90e3ce379aab24aadb7020913248cb4de98f20c3a10c3a6b2cde21c4954c2596c30480f1ae3c04665e550533242e80114771f1f756c9ee11beb7233ed5"
+  },
+  {
+    "mnemonic": "alter bicycle ecology travel tip second language famous utility frog leopard ride illness dad calm hurt summer patrol",
+    "passphrase": "ＡＢ été",
+    "payload_hex": "180762bd1873ce2984df3a95f04ba6015cb7126dc8237ed93441422065cc817465cc81",
+    "seed_hex": "e40413e98b6ffc021c825e77b02b26dee2f6fe12eb051de284c665e51b498a7836d1133ea6dd50145fc99776677c191f2cfb4f325b156d4d47784b30913acfad"
+  }
+]

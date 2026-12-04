@@ -4,6 +4,31 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Self-test hooks (`--cfg zigner_selftest*`, see tool/vault_selftest.sh) may be
+// compiled only into the isolated self-test debug variant, and that variant only
+// with them. Release and profile packaging can never contain the hooks.
+val vaultSelfTest = providers.gradleProperty("zignerVaultSelfTest").orNull == "true"
+val selfTestRustFlags = System.getenv().filterKeys {
+    it == "CARGO_ENCODED_RUSTFLAGS" || it == "RUSTFLAGS" ||
+        (it.startsWith("CARGO_TARGET_") && it.endsWith("_RUSTFLAGS"))
+}.values.any { it.contains("zigner_selftest") }
+val requestedTasks = gradle.startParameter.taskNames.map { it.lowercase() }
+val buildsOtherThanDebug = requestedTasks.any { it.contains("release") || it.contains("profile") }
+if (selfTestRustFlags && (!vaultSelfTest || buildsOtherThanDebug)) {
+    throw GradleException(
+        "Rust self-test cfgs are set, but this is not the self-test debug build. " +
+            "Unset the Rust flags, or build with tool/vault_selftest.sh.")
+}
+if (vaultSelfTest && buildsOtherThanDebug) {
+    throw GradleException("zignerVaultSelfTest=true applies only to the debug build.")
+}
+if (vaultSelfTest && requestedTasks.isNotEmpty() && !selfTestRustFlags) {
+    throw GradleException("The vault self-test build requires its Rust cfg. Build it with tool/vault_selftest.sh.")
+}
+// The native interface version Kotlin accepts (rust/src/native_signer.rs).
+val nativeAbi = 1
+val nativeSelfTestFlag = 0x100
+
 android {
     namespace = "org.zcash.airgap.airgapped_zcash_signer"
     compileSdk = flutter.compileSdkVersion
@@ -32,14 +57,18 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        buildConfigField("int", "EXPECTED_NATIVE_ABI", "$nativeAbi")
+        buildConfigField("boolean", "VAULT_SELF_TEST", "false")
     }
 
     buildTypes {
         debug {
             // Exercise real authenticated crypto without touching the user's app data.
-            if (providers.gradleProperty("zignerVaultSelfTest").orNull == "true") {
+            if (vaultSelfTest) {
                 applicationIdSuffix = ".vault_test"
                 manifestPlaceholders["appLabel"] = "Zigner vault self-test"
+                buildConfigField("int", "EXPECTED_NATIVE_ABI", "${nativeAbi or nativeSelfTestFlag}")
+                buildConfigField("boolean", "VAULT_SELF_TEST", "true")
             }
         }
         release {
@@ -50,6 +79,9 @@ android {
 
     defaultConfig.manifestPlaceholders["appLabel"] = "Zigner"
     sourceSets.getByName("test").resources.srcDir("src/main/res/raw")
+    // Shared cross-language fixtures (test classpath only; not packaged).
+    sourceSets.getByName("test").resources.srcDir("../../test_vectors")
+    if (vaultSelfTest) sourceSets.getByName("debug").java.srcDir("src/vaultTest/kotlin")
 }
 
 kotlin {

@@ -292,9 +292,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   );
   @override
   Widget build(BuildContext context) {
-    final blocked =
-        !widget.status.ready ||
-        (widget.status.hasSigner && !widget.status.hasLegacySigner);
+    final blocked = !widget.status.ready || widget.status.hasSigner;
     if (blocked) {
       return SignerPage(
         title: 'One thing to fix first.',
@@ -314,27 +312,6 @@ class _ProvisionScreenState extends State<ProvisionScreen>
           QuietNotice(
             widget.status.error ?? 'Your stored signer could not be opened. Keep your offline recovery backup.',
             warning: true,
-          ),
-        ],
-      );
-    }
-    if (widget.status.hasLegacySigner) {
-      return SignerPage(
-        header: _brand(),
-        title: 'Keep your signer.\nUpgrade its protection.',
-        description: 'Move your prototype signer into authenticated hardware storage without changing its recovery phrase.',
-        footer: _actions([
-          _primary(
-            'Upgrade signer protection',
-            () => _run(() async {
-              await _vault.upgradeLegacy();
-              if (mounted) widget.onProvisioned();
-            }, authenticating: true),
-          ),
-        ]),
-        children: const [
-          QuietNotice(
-            'Keep your recovery backup. Android will ask you to authenticate to save the protected copy, then again to verify it before the old copy is removed.',
           ),
         ],
       );

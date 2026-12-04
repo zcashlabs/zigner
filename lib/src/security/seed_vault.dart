@@ -1,13 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class VaultStatus {
   const VaultStatus({
     required this.hasSigner,
     required this.ready,
     required this.protection,
-    this.hasLegacySigner = false,
     this.error,
     this.backupChecked = false,
     this.internetPermission = true,
@@ -15,7 +13,6 @@ class VaultStatus {
   final bool hasSigner;
   final bool ready;
   final String protection;
-  final bool hasLegacySigner;
   final String? error;
   final bool backupChecked, internetPermission;
   String get protectionLabel => switch (protection) {
@@ -57,8 +54,30 @@ class RecoveryDraft {
   final List<BackupQuestion> questions;
 }
 
-/// Native Android owns generation, encrypted storage and authenticated unlocking.
-/// The old storage plugin is used only to preserve/upgrade prototype signers.
+/// A signed Vizor batch: the request id, signature count and response QR parts.
+class SignedBatchResult {
+  const SignedBatchResult({
+    required this.requestIdHex,
+    required this.signatureCount,
+    required this.urParts,
+  });
+  final String requestIdHex;
+  final int signatureCount;
+  final List<String> urParts;
+}
+
+/// Android discarded an export or signing result because Zigner left the
+/// foreground after authorization. The session is locked.
+class VaultInterrupted implements Exception {
+  const VaultInterrupted(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Native Android owns generation, encrypted storage and authenticated
+/// unlocking. Export and signing run in Android and Rust: no seed, phrase or
+/// passphrase byte ever reaches Dart for them.
 class SeedVault {
   const SeedVault();
   static const channel = MethodChannel('org.zcash.zigner/seed_vault');
@@ -69,19 +88,72 @@ class SeedVault {
         sequence: 0,
         succeeded: false,
       ));
-  static Future<T> _authenticate<T>(Future<T> Function() action) async {
+
+  /// Incremented when Android interrupts an export or signing operation; the
+  /// vault gate locks the session on every change.
+  static final sessionInterrupted = ValueNotifier<int>(0);
+
+  static int _sequence = 0;
+  static int? _activeToken;
+  static bool _handlerInstalled = false;
+
+  /// Android reports when the system prompt interval ends
+  /// (`authorizationEnded`), so a lost reply can never keep the session
+  /// unlocked across a background.
+  static void _ensureHandler() {
+    if (_handlerInstalled) return;
+    _handlerInstalled = true;
+    channel.setMethodCallHandler((call) async {
+      if (call.method != 'authorizationEnded') return null;
+      final arguments = call.arguments as Map<dynamic, dynamic>;
+      _authorizationEnded(
+        arguments['opId'] as int,
+        arguments['authorized'] == true,
+      );
+      return null;
+    });
+  }
+
+  @visibleForTesting
+  static void resetForTest() {
+    _tail = null;
+    _handlerInstalled = false;
+    _activeToken = null;
+    authenticationInProgress = false;
+  }
+
+  /// Ends the prompt interval of [token] once: on Android's signal or on the
+  /// reply, whichever comes first. Stale tokens are ignored.
+  static void _authorizationEnded(int token, bool authorized) {
+    if (_activeToken != token) return;
+    _activeToken = null;
+    authenticationInProgress = false;
+    authenticationCompleted.value = (
+      sequence: authenticationCompleted.value.sequence + 1,
+      succeeded: authorized,
+    );
+  }
+
+  static Future<T> _authenticate<T>(Future<T> Function(int opId) action) async {
+    _ensureHandler();
+    final token = ++_sequence;
+    _activeToken = token;
     authenticationInProgress = true;
     var succeeded = false;
     try {
-      final result = await action();
+      final result = await action(token);
       succeeded = true;
       return result;
+    } on PlatformException catch (e) {
+      if (e.code == 'VAULT_INTERRUPTED') {
+        sessionInterrupted.value++;
+        throw VaultInterrupted(
+          e.message ?? 'Zigner was locked because you left it.',
+        );
+      }
+      rethrow;
     } finally {
-      authenticationInProgress = false;
-      authenticationCompleted.value = (
-        sequence: authenticationCompleted.value.sequence + 1,
-        succeeded: succeeded,
-      );
+      _authorizationEnded(token, succeeded);
     }
   }
 
@@ -110,10 +182,6 @@ class SeedVault {
   ]) => _serial(
     () => channel.invokeMapMethod<String, dynamic>(method, arguments),
   );
-  static const _legacyKey = 'zcash_testnet_mnemonic_v1';
-  static const _legacy = FlutterSecureStorage(
-    aOptions: AndroidOptions(resetOnError: false, migrateWithBackup: true),
-  );
 
   Future<VaultStatus> status() async {
     final data = await _map('status');
@@ -127,8 +195,6 @@ class SeedVault {
       error: data['error'] as String?,
       backupChecked: data['backupChecked'] == true,
       internetPermission: data['internetPermission'] != false,
-      // Native inspects ciphertext metadata without initializing the old plugin.
-      hasLegacySigner: data['hasLegacySigner'] == true,
     );
   }
 
@@ -150,10 +216,13 @@ class SeedVault {
       });
   Future<void> confirmBackup(List<String> answers) =>
       _invoke<void>('confirmBackup', {'answers': answers});
-  Future<void> save() => _authenticate(() => _invoke<void>('save'));
-  Future<void> unlock() => _authenticate(() => _invoke<void>('unlock'));
+  Future<void> save() =>
+      _authenticate((opId) => _invoke<void>('save', {'opId': opId}));
+  Future<void> unlock() =>
+      _authenticate((opId) => _invoke<void>('unlock', {'opId': opId}));
   Future<void> erase(String confirmation) => _authenticate(
-    () => _invoke<void>('erase', {'confirmation': confirmation}),
+    (opId) =>
+        _invoke<void>('erase', {'confirmation': confirmation, 'opId': opId}),
   );
   Future<void> openSecuritySettings() => _invoke<void>('openSecuritySettings');
   Future<void> restartBackupCheck() => _invoke<void>('restartBackupCheck');
@@ -178,8 +247,8 @@ class SeedVault {
     );
   }
 
-  Future<List<BackupQuestion>> practiceBackup() => _authenticate(() async {
-    final data = await _map('practiceBackup');
+  Future<List<BackupQuestion>> practiceBackup() => _authenticate((opId) async {
+    final data = await _map('practiceBackup', {'opId': opId});
     return (data!['questions'] as List)
         .map((q) => BackupQuestion.fromMap(q as Map))
         .toList();
@@ -195,49 +264,32 @@ class SeedVault {
 
   Future<void> discardDraft() => _invoke<void>('discardDraft');
 
-  Future<Uint8List> readSeed() async {
-    final delivered = await _authenticate(() => _invoke<Uint8List>('readSeed'));
-    if (delivered == null) {
-      throw StateError('Android could not unlock the signer.');
-    }
-    // Android platform messages can expose read-only typed-data views. Give
-    // callers an owned, writable buffer that can be cleared in their finally
-    // blocks. The codec's managed view cannot be reliably erased from Dart.
-    final seed = Uint8List.fromList(delivered);
-    if (seed.length != 64) {
-      seed.fillRange(0, seed.length, 0);
-      throw StateError('Android could not unlock the signer.');
-    }
-    // Only retire the old copy after an authenticated read of the new vault.
-    try {
-      final state = await _map('status');
-      if (state?['hasLegacySigner'] == true) {
-        await _legacy.delete(key: _legacyKey);
-      }
-    } catch (_) {
-      seed.fillRange(0, seed.length, 0);
-      throw StateError(
-        'The old signer copy could not be removed. Retry the upgrade.',
-      );
-    }
-    return seed;
-  }
+  /// The viewing-key export QR parts. Android decrypts the vault and Rust
+  /// derives the key; only the QR text comes back.
+  Future<List<String>> exportAccount() => _authenticate((opId) async {
+    final parts = await _invoke<List<Object?>>('exportAccount', {'opId': opId});
+    return List<String>.from(parts!);
+  });
 
-  Future<void> upgradeLegacy() async {
-    // Resume safely if saving succeeded but the second authentication was cancelled.
-    final state = await _map('status');
-    if (state?['hasSigner'] != true) {
-      final phrase = await _legacy.read(key: _legacyKey);
-      if (phrase == null) throw StateError('No prototype signer was found.');
-      await prepareImport(phrase);
-      await save();
-    }
-    final seed = await readSeed();
-    seed.fillRange(0, seed.length, 0);
-  }
+  /// Signs exactly the reviewed request: [requestDigest] is the review's
+  /// digest, and Rust refuses to sign bytes with a different digest.
+  Future<SignedBatchResult> signBatch(Uint8List cbor, String requestDigest) =>
+      _authenticate((opId) async {
+        final data = await _map('signBatch', {
+          'cbor': cbor,
+          'requestDigest': requestDigest,
+          'opId': opId,
+        });
+        return SignedBatchResult(
+          requestIdHex: data!['requestIdHex'] as String,
+          signatureCount: data['signatureCount'] as int,
+          urParts: List<String>.from(data['urParts'] as List),
+        );
+      });
 }
 
 String vaultErrorMessage(Object error) => switch (error) {
+  VaultInterrupted(:final message) => message,
   PlatformException(:final message) =>
     message ?? 'Android seed protection is unavailable.',
   MissingPluginException() =>

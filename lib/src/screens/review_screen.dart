@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../rust/api/vizor.dart';
@@ -9,7 +10,7 @@ import 'signature_screen.dart';
 class ReviewScreen extends StatefulWidget {
   const ReviewScreen({super.key, required this.review, required this.cbor});
   final BatchReview review;
-  final List<int> cbor;
+  final Uint8List cbor;
   @override
   State<ReviewScreen> createState() => _ReviewScreenState();
 }
@@ -133,7 +134,7 @@ class ConfirmSignScreen extends StatefulWidget {
     required this.cbor,
   });
   final BatchReview review;
-  final List<int> cbor;
+  final Uint8List cbor;
   @override
   State<ConfirmSignScreen> createState() => _ConfirmSignScreenState();
 }
@@ -148,18 +149,10 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
       _error = null;
     });
     try {
-      final seed = await const SeedVault().readSeed();
-      late final SignedBatch signature;
-      try {
-        if (!mounted) return;
-        signature = signVizorBatch(
-          cbor: widget.cbor,
-          seed: seed,
-          accountIndex: 0,
-        );
-      } finally {
-        seed.fillRange(0, seed.length, 0);
-      }
+      final signature = await const SeedVault().signBatch(
+        widget.cbor,
+        widget.review.requestDigest,
+      );
       if (!mounted) return;
       Navigator.pushReplacement<void, void>(
         context,
@@ -169,7 +162,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
       );
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e is Exception ? vaultErrorMessage(e) : '$e');
+        setState(() => _error = vaultErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _signing = false);

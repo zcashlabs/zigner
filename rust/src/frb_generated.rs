@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1244433349;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1076229649;
 
 // Section: executor
 
@@ -72,42 +72,6 @@ fn wire__crate__api__simple__create_demo_signature_impl(
             deserializer.end();
             transform_result_sse::<_, String>((move || {
                 let output_ok = crate::api::simple::create_demo_signature(api_request_digest)?;
-                std::result::Result::Ok(output_ok)
-            })())
-        },
-    )
-}
-fn wire__crate__api__vizor__export_testnet_account_impl(
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "export_testnet_account",
-            port: None,
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_seed = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_account_index = <u32>::sse_decode(&mut deserializer);
-            let api_name = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            transform_result_sse::<_, String>((move || {
-                let output_ok = crate::api::vizor::export_testnet_account(
-                    api_seed,
-                    api_account_index,
-                    api_name,
-                )?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -268,39 +232,6 @@ fn wire__crate__api__vizor__reset_vizor_scan_impl(
         },
     )
 }
-fn wire__crate__api__vizor__sign_vizor_batch_impl(
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "sign_vizor_batch",
-            port: None,
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_cbor = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_seed = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_account_index = <u32>::sse_decode(&mut deserializer);
-            deserializer.end();
-            transform_result_sse::<_, String>((move || {
-                let output_ok =
-                    crate::api::vizor::sign_vizor_batch(api_cbor, api_seed, api_account_index)?;
-                std::result::Result::Ok(output_ok)
-            })())
-        },
-    )
-}
 
 // Section: dart2rust
 
@@ -403,20 +334,6 @@ impl SseDecode for Option<Vec<u8>> {
     }
 }
 
-impl SseDecode for crate::api::vizor::SignedBatch {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_requestIdHex = <String>::sse_decode(deserializer);
-        let mut var_signatureCount = <u32>::sse_decode(deserializer);
-        let mut var_urParts = <Vec<String>>::sse_decode(deserializer);
-        return crate::api::vizor::SignedBatch {
-            request_id_hex: var_requestIdHex,
-            signature_count: var_signatureCount,
-            ur_parts: var_urParts,
-        };
-    }
-}
-
 impl SseDecode for crate::api::simple::TransactionReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -499,7 +416,7 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        3 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -513,12 +430,10 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__simple__create_demo_signature_impl(ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__vizor__export_testnet_account_impl(ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__simple__inspect_demo_request_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__vizor__inspect_vizor_batch_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__vizor__receive_vizor_ur_part_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__vizor__reset_vizor_scan_impl(ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__vizor__sign_vizor_batch_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__simple__inspect_demo_request_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__vizor__inspect_vizor_batch_impl(ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__vizor__receive_vizor_ur_part_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__vizor__reset_vizor_scan_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -571,28 +486,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::simple::DemoSignature>
     for crate::api::simple::DemoSignature
 {
     fn into_into_dart(self) -> crate::api::simple::DemoSignature {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::vizor::SignedBatch {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.request_id_hex.into_into_dart().into_dart(),
-            self.signature_count.into_into_dart().into_dart(),
-            self.ur_parts.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::vizor::SignedBatch
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::vizor::SignedBatch>
-    for crate::api::vizor::SignedBatch
-{
-    fn into_into_dart(self) -> crate::api::vizor::SignedBatch {
         self
     }
 }
@@ -721,15 +614,6 @@ impl SseEncode for Option<Vec<u8>> {
         if let Some(value) = self {
             <Vec<u8>>::sse_encode(value, serializer);
         }
-    }
-}
-
-impl SseEncode for crate::api::vizor::SignedBatch {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.request_id_hex, serializer);
-        <u32>::sse_encode(self.signature_count, serializer);
-        <Vec<String>>::sse_encode(self.ur_parts, serializer);
     }
 }
 

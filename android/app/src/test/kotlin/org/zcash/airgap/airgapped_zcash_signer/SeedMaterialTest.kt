@@ -12,27 +12,42 @@ class SeedMaterialTest {
         .bufferedReader().use { it.readLines() })
     private fun bytes(hex: String) = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-    @Test fun referenceVectorsMatchEntropyMnemonicAndSeed() {
-        // Published Trezor/python-mnemonic English vectors; reference passphrase is TREZOR.
+    /** The shared fixture that Rust's `bip39_seed` tests derive seeds from. */
+    private fun sharedVectors(): List<Map<String, String>> {
+        val json = javaClass.getResourceAsStream("/bip39_vault_payload.json")!!.bufferedReader(Charsets.UTF_8).readText()
+        return Regex("\\{([^}]*)\\}").findAll(json).map { entry ->
+            Regex("\"(\\w+)\": \"([^\"]*)\"").findAll(entry.groupValues[1])
+                .associate { it.groupValues[1] to it.groupValues[2] }
+        }.toList()
+    }
+
+    @Test fun referenceVectorsMatchEntropyAndMnemonic() {
+        // Published Trezor/python-mnemonic English vectors.
         val vectors = javaClass.getResourceAsStream("/bip39_vectors.tsv")!!
             .bufferedReader().use { it.readLines() }
         assertEquals(24, vectors.size)
         for (line in vectors) {
-            val (entropy, phrase, seed) = line.split('\t')
+            val (entropy, phrase) = line.split('\t')
             assertEquals(phrase, material.mnemonic(bytes(entropy)).joinToString(" "))
             assertArrayEquals(bytes(entropy), material.entropy(phrase))
-            val payload = material.pack(bytes(entropy), "TREZOR")
-            try { assertArrayEquals(bytes(seed), material.seed(payload)) }
-            finally { payload.fill(0) }
+        }
+    }
+
+    @Test fun packMatchesTheSharedRustFixture() {
+        val vectors = sharedVectors()
+        assertEquals(29, vectors.size)
+        assertEquals(setOf(16, 20, 24, 28, 32), vectors.map { bytes(it["payload_hex"]!!)[0].toInt() }.toSet())
+        assertTrue(vectors.any { v -> v["passphrase"]!!.any { it.code > 127 } })
+        for (v in vectors) {
+            val entropy = material.entropy(v["mnemonic"]!!)
+            assertArrayEquals(v["mnemonic"], bytes(v["payload_hex"]!!), material.pack(entropy, v["passphrase"]!!))
         }
     }
 
     @Test fun unicodePassphrasesUseNfkdAndPreserveSpaces() {
         val entropy = ByteArray(32)
-        assertArrayEquals(material.seed(material.pack(entropy, "caf\u00e9")),
-            material.seed(material.pack(entropy, "cafe\u0301")))
-        assertFalse(material.seed(material.pack(entropy, "pass")).contentEquals(
-            material.seed(material.pack(entropy, " pass "))))
+        assertArrayEquals(material.pack(entropy, "caf\u00e9"), material.pack(entropy, "cafe\u0301"))
+        assertFalse(material.pack(entropy, "pass").contentEquals(material.pack(entropy, " pass ")))
     }
 
     @Test fun importsNormalizeCaseAndWhitespaceAndAcceptEveryStandardLength() {
@@ -47,7 +62,7 @@ class SeedMaterialTest {
         for (phrase in listOf("secret-user-word", List(12) { "abandon" }.joinToString(" "),
             List(25) { "zoo" }.joinToString(" "))) {
             try { material.entropy(phrase); fail("Invalid recovery phrase was accepted") }
-            catch (e: IllegalArgumentException) { assertFalse(e.message!!.contains(phrase)) }
+            catch (e: VaultUserError) { assertFalse(e.message!!.contains(phrase)) }
         }
     }
 
@@ -101,13 +116,4 @@ class SeedMaterialTest {
         }
     }
 
-    @Test fun legacyPresenceIsDetectedFromCiphertextMetadataWithoutDecryption() {
-        val keysets = setOf("__androidx_security_crypto_encrypted_prefs_key_keyset__",
-            "__androidx_security_crypto_encrypted_prefs_value_keyset__")
-        assertFalse(LegacyStorage.hasRecord(emptySet()))
-        assertFalse(LegacyStorage.hasRecord(keysets))
-        assertTrue(LegacyStorage.hasRecord(keysets + "opaque-encrypted-record-name"))
-        assertTrue(LegacyStorage.hasRecord(setOf(
-            "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg_zcash_testnet_mnemonic_v1")))
-    }
 }

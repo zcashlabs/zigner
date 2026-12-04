@@ -11,7 +11,7 @@ internal object VaultEnvelope {
     }
 
     fun decode(bytes: ByteArray): Pair<ByteArray, ByteArray> {
-        require(bytes.size in 49..2064 && bytes.copyOfRange(0, 4).contentEquals(header)) {
+        userRequire(bytes.size in 49..2064 && bytes.copyOfRange(0, 4).contentEquals(header)) {
             "Signer vault is damaged or uses an unsupported version. Restore from your offline backup."
         }
         return bytes.copyOfRange(4, 16) to bytes.copyOfRange(16, bytes.size)

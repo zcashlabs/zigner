@@ -30,8 +30,36 @@ use zcash_primitives::transaction::{
 use zcash_protocol::{consensus::Network, memo::MemoBytes, value::Zatoshis};
 use zip32::AccountId;
 
-/// The seed whose account-0 Orchard key owns the spent note.
-pub(crate) const SEED: [u8; 64] = [7; 64];
+/// The seed whose account-0 Orchard key owns the spent note: the BIP-39 seed of
+/// the public test mnemonic `abandon … about` with passphrase `TREZOR`, the
+/// phrase the device integration test imports. Never use it for funds.
+pub(crate) const SEED: [u8; 64] = hex_literal(
+    "c55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04",
+);
+
+/// The vault payload (`SeedMaterial.pack`) whose seed is [`SEED`].
+pub(crate) fn fixture_payload_hex() -> String {
+    "10000000000000000000000000000000005452455a4f52".to_owned()
+}
+
+const fn hex_literal(hex: &str) -> [u8; 64] {
+    const fn nibble(c: u8) -> u8 {
+        match c {
+            b'0'..=b'9' => c - b'0',
+            b'a'..=b'f' => c - b'a' + 10,
+            _ => panic!("lowercase hex only"),
+        }
+    }
+    let bytes = hex.as_bytes();
+    assert!(bytes.len() == 128);
+    let mut out = [0u8; 64];
+    let mut i = 0;
+    while i < 64 {
+        out[i] = nibble(bytes[2 * i]) << 4 | nibble(bytes[2 * i + 1]);
+        i += 1;
+    }
+    out
+}
 /// A testnet height at which NU6.3 (v6 transactions) is active.
 const TARGET_HEIGHT: u32 = 4_200_000;
 const NOTE_VALUE: u64 = 1_000_000;
@@ -286,8 +314,32 @@ fn postcard_option_u64(mut value: u64) -> Vec<u8> {
 
 /// Wraps PCZTs in the `zcash-sign-batch` CBOR envelope that Vizor displays.
 pub(crate) fn sign_batch_cbor(pczts: Vec<Pczt>) -> Vec<u8> {
+    sign_batch_cbor_with_id(pczts, vec![0xab; 16])
+}
+
+/// Like [`sign_batch_cbor`], with a chosen request id.
+pub(crate) fn sign_batch_cbor_with_id(pczts: Vec<Pczt>, request_id: Vec<u8>) -> Vec<u8> {
     let data = BatchSignRequest::new(pczts).serialize().unwrap();
-    ZcashSignBatch::new(vec![0xab; 16], data)
-        .try_into()
-        .unwrap()
+    ZcashSignBatch::new(request_id, data).try_into().unwrap()
+}
+
+/// Replaces the IO Finalizer's padding-spend signature with other bytes in the
+/// serialized PCZT, as a coordinator could.
+pub(crate) fn replace_preauthorized_signature(pczt: Pczt, replacement: [u8; 64]) -> Pczt {
+    let original = pczt
+        .ironwood()
+        .actions()
+        .iter()
+        .find_map(|action| *action.spend().spend_auth_sig())
+        .expect("the IO finalizer pre-signs the padding spend");
+    let mut bytes = pczt.serialize().unwrap();
+    let positions = bytes
+        .windows(64)
+        .enumerate()
+        .filter(|(_, window)| *window == original.as_slice())
+        .map(|(position, _)| position)
+        .collect::<Vec<_>>();
+    assert_eq!(positions.len(), 1, "the signature must be unambiguous");
+    bytes[positions[0]..positions[0] + 64].copy_from_slice(&replacement);
+    Pczt::parse(&bytes).unwrap()
 }

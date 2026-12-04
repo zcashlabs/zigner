@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/animated_ur_qr.dart';
@@ -14,13 +13,8 @@ class AccountExportScreen extends StatefulWidget {
 class _AccountExportScreenState extends State<AccountExportScreen> {
   late Future<List<String>> _parts = _load();
   Future<List<String>> _load() async {
-    final seed = await const SeedVault().readSeed();
-    try {
-      if (!mounted) return [];
-      return exportTestnetAccount(seed: seed, accountIndex: 0, name: 'Zigner');
-    } finally {
-      seed.fillRange(0, seed.length, 0);
-    }
+    final parts = await const SeedVault().exportAccount();
+    return mounted ? parts : const [];
   }
 
   @override

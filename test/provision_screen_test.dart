@@ -284,7 +284,7 @@ void main() {
     },
   );
   vaultTest(
-    'unavailable hardware blocks setup; legacy signer only offers upgrade',
+    'unavailable hardware blocks setup',
     (tester) async {
       await show(
         tester,
@@ -297,18 +297,6 @@ void main() {
       );
       expect(find.text('Create a new signer'), findsNothing);
       expect(find.text('Set a device PIN first.'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-      await show(
-        tester,
-        status: const VaultStatus(
-          hasSigner: true,
-          ready: true,
-          protection: 'strongbox',
-          hasLegacySigner: true,
-        ),
-      );
-      expect(find.text('Upgrade signer protection'), findsOneWidget);
-      expect(find.text('Get started'), findsNothing);
     },
   );
   vaultTest('background abandons recovery words and unsaved draft', (

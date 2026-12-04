@@ -10,16 +10,13 @@ import 'account_export_screen.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
-    required this.status,
     required this.onLock,
     required this.onErased,
   });
-  final VaultStatus status;
   final VoidCallback onLock, onErased;
   @override
   Widget build(BuildContext context) => SignerPage(
     onBack: () => Navigator.pop(context),
-    title: 'Your signer,\nyour settings.',
     children: [
       const SignerCard(
         child: InfoRow(
@@ -50,39 +47,12 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       const Divider(height: 32),
-      InfoRow(
-        icon: Icons.memory_outlined,
-        title: 'Key storage',
-        detail: status.protectionLabel,
-      ),
-      const InfoRow(
-        icon: Icons.fingerprint_rounded,
-        title: 'Unlock before every use',
-        detail: 'Android authentication for signing and account export. The app locks when you leave.',
-      ),
       _row(
         context,
         Icons.lock_outline_rounded,
         'Lock now',
         'Close this signer session',
         onLock,
-      ),
-      const Divider(height: 32),
-      const InfoRow(
-        icon: Icons.science_outlined,
-        title: 'Zigner 1.0.0 · prototype',
-        detail: 'Testnet only. No real funds.',
-      ),
-      _row(
-        context,
-        Icons.code_rounded,
-        'Open-source licenses',
-        'Libraries and bundled typefaces',
-        () => showLicensePage(
-          context: context,
-          applicationName: 'Zigner',
-          applicationVersion: '1.0.0 · Testnet',
-        ),
       ),
       const SizedBox(height: 24),
       OutlinedButton.icon(
