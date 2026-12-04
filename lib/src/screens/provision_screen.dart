@@ -21,6 +21,7 @@ enum _SetupStep {
   verify,
   import,
   passphrase,
+  found,
   protect,
   ready,
 }
@@ -41,7 +42,25 @@ class ProvisionScreen extends StatefulWidget {
 class _ProvisionScreenState extends State<ProvisionScreen>
     with WidgetsBindingObserver {
   static const _vault = SeedVault();
-  final _phrase = TextEditingController();
+  final _words = List.generate(24, (_) => TextEditingController());
+  final _wordFocus = List.generate(24, (_) => FocusNode());
+  int _wordCount = 24;
+  int? _activeWord;
+  List<String> _wordList = const [];
+
+  String get _phrase =>
+      _words.take(_wordCount).map((word) => word.text.trim()).join(' ');
+  int get _filledWordCount => _words
+      .take(_wordCount)
+      .where((word) => word.text.trim().isNotEmpty)
+      .length;
+  int get _recognizedWordCount => _wordList.isEmpty
+      ? _filledWordCount
+      : _words
+            .take(_wordCount)
+            .where((word) => _wordList.contains(word.text.trim().toLowerCase()))
+            .length;
+
   final _passphrase = TextEditingController();
   final _passphraseConfirmation = TextEditingController();
   _SetupStep _step = _SetupStep.welcome;
@@ -60,7 +79,21 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _phrase.addListener(_phraseChanged);
+    for (final (index, focus) in _wordFocus.indexed) {
+      focus.addListener(() {
+        if (focus.hasFocus && mounted) setState(() => _activeWord = index);
+      });
+    }
+    unawaited(_loadWordList());
+  }
+
+  Future<void> _loadWordList() async {
+    final source = await rootBundle.loadString(
+      'android/app/src/main/res/raw/bip39_english.txt',
+    );
+    if (mounted) {
+      setState(() => _wordList = source.trim().split(RegExp(r'\s+')));
+    }
   }
 
   @override
@@ -75,12 +108,15 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   }
 
   void _clearInputs() {
-    _phrase.clear();
+    for (final word in _words) {
+      word.clear();
+    }
+    _activeWord = null;
     _passphrase.clear();
     _passphraseConfirmation.clear();
   }
 
-  void _reset() {
+  void _reset({_SetupStep next = _SetupStep.choose}) {
     _debounce?.cancel();
     _clearInputs();
     unawaited(_vault.discardDraft().catchError((Object _) {}));
@@ -88,7 +124,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       setState(() {
         _draft = null;
         _inspection = null;
-        _step = _SetupStep.choose;
+        _step = next;
         _error = null;
         _revealed = false;
         _verified = false;
@@ -104,7 +140,9 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   void _phraseChanged() {
     _debounce?.cancel();
     if (mounted) setState(() => _inspection = null);
-    if (_step == _SetupStep.import && !_busy) {
+    if (_step == _SetupStep.import &&
+        !_busy &&
+        _filledWordCount == _wordCount) {
       _debounce = Timer(const Duration(milliseconds: 250), () {
         _inspectionPending ??= _inspect();
       });
@@ -112,12 +150,12 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   }
 
   Future<void> _inspect() async {
-    final text = _phrase.text;
+    final text = _phrase;
     final epoch = _epoch;
     try {
       final info = await _vault.inspectPhrase(text);
       if (mounted &&
-          text == _phrase.text &&
+          text == _phrase &&
           epoch == _epoch &&
           _step == _SetupStep.import) {
         setState(() {
@@ -126,15 +164,12 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         });
       }
     } catch (e) {
-      if (mounted && text == _phrase.text && epoch == _epoch) {
+      if (mounted && text == _phrase && epoch == _epoch) {
         setState(() => _error = vaultErrorMessage(e));
       }
     } finally {
       _inspectionPending = null;
-      if (mounted &&
-          text != _phrase.text &&
-          _step == _SetupStep.import &&
-          !_busy) {
+      if (mounted && text != _phrase && _step == _SetupStep.import && !_busy) {
         _phraseChanged();
       }
     }
@@ -198,11 +233,11 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     final epoch = _epoch;
     await _run(() async {
       await _vault.prepareImport(
-        _phrase.text,
+        _phrase,
         passphrase: _usePassphrase ? _passphrase.text : '',
       );
       _clearInputs();
-      if (mounted && epoch == _epoch) _go(_SetupStep.protect);
+      if (mounted && epoch == _epoch) _go(_SetupStep.found);
     });
   }
 
@@ -219,6 +254,8 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         _go(_SetupStep.welcome);
       case _SetupStep.choose:
         _go(_SetupStep.safety);
+      case _SetupStep.found:
+        _reset(next: _SetupStep.import);
       case _SetupStep.passphrase:
         _go(_SetupStep.import);
         _phraseChanged();
@@ -242,10 +279,12 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
-    _phrase.removeListener(_phraseChanged);
+    for (final focus in _wordFocus) {
+      focus.dispose();
+    }
     unawaited(_vault.discardDraft().catchError((Object _) {}));
     _draft = null;
-    for (final c in [_phrase, _passphrase, _passphraseConfirmation]) {
+    for (final c in [..._words, _passphrase, _passphraseConfirmation]) {
       c.clear();
       c.dispose();
     }
@@ -333,6 +372,11 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _SetupStep.protect => 'Step 4 of 4 · Protect',
       _ => null,
     };
+    final restoring = {
+      _SetupStep.import,
+      _SetupStep.passphrase,
+      _SetupStep.found,
+    }.contains(_step);
     final backupGood = _step == _SetupStep.verify && _verified;
     final (title, description) = switch (_step) {
       _SetupStep.welcome => (
@@ -362,12 +406,16 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             : 'Look at your paper and pick the right word. Three quick questions.',
       ),
       _SetupStep.import => (
-        'Bring your\nrecovery phrase.',
-        'Enter your words in order, separated by spaces. Suggestions come from the word list inside Zigner.',
+        'Enter your words.',
+        "Type each word from your paper in order. We'll suggest matches as you go.",
       ),
       _SetupStep.passphrase => (
-        'Did you use an\nextra passphrase?',
-        'This is an optional BIP-39 passphrase. It’s separate from your phone’s screen lock.',
+        'Did you also use an extra passphrase?',
+        'Some people add an extra passphrase to their recovery words. If you never did, choose No.',
+      ),
+      _SetupStep.found => (
+        'Your recovery words are valid.',
+        'Protect this signer, then connect it to Vizor to check the account.',
       ),
       _SetupStep.protect => (
         'Lock your wallet to this phone.',
@@ -388,14 +436,37 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         }
       },
       child: SignerPage(
-        header: progress != null
+        header: restoring
+            ? Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  BackControl(onPressed: _busy ? null : _back),
+                  switch (_step) {
+                    _SetupStep.import => Text(
+                      '$_recognizedWordCount of $_wordCount words',
+                      style: const TextStyle(
+                        fontFamily: 'GeistMono',
+                        fontSize: 12,
+                      ),
+                    ),
+                    _SetupStep.passphrase => SignerChip(
+                      '$_wordCount words OK',
+                      tone: NoticeTone.success,
+                    ),
+                    _ => const TestnetBadge(),
+                  },
+                ],
+              )
+            : progress != null
             ? SetupProgress(step: progress, onBack: _back)
             : (_step == _SetupStep.welcome || _step == _SetupStep.ready)
             ? _brand()
             : null,
         onBack: _back,
-        title: stepLabel == null && !backupGood ? title : null,
-        description: stepLabel == null && !backupGood ? description : null,
+        title: stepLabel == null && !backupGood && !restoring ? title : null,
+        description: stepLabel == null && !backupGood && !restoring
+            ? description
+            : null,
         footer: _actions(_footer()),
         children: [
           if (_step == _SetupStep.protect)
@@ -424,8 +495,8 @@ class _ProvisionScreenState extends State<ProvisionScreen>
               style: Theme.of(context).textTheme.bodyLarge,
             ),
           ],
-          if (stepLabel case final label?) ...[
-            Eyebrow(label),
+          if (restoring || stepLabel != null) ...[
+            Eyebrow(restoring ? 'Restore' : stepLabel!),
             const SizedBox(height: 8),
             Text(title, style: Theme.of(context).textTheme.displaySmall),
             const SizedBox(height: 12),
@@ -626,56 +697,57 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                 onComplete: () => setState(() => _verified = true),
               ),
             ],
-    _SetupStep.import => [
-      _secretField(_phrase, 'Recovery phrase', multiline: true),
-      const SizedBox(height: 12),
-      Text(
-        _inspection == null
-            ? '12, 15, 18, 21, or 24 words · English BIP-39'
-            : '${_inspection!.count} words · ${_inspection!.valid ? 'Checksum looks right' : 'Keep entering or check your words'}',
-        style: TextStyle(
-          fontSize: 12,
-          color: _inspection?.valid == true
-              ? SignerColors.mint
-              : Theme.of(context).colorScheme.onSurfaceVariant,
+    _SetupStep.import => [_restoreWords()],
+    _SetupStep.passphrase => [
+      for (final (value, title, detail) in [
+        (false, 'No, just my words', 'Most people choose this.'),
+        (true, 'Yes, I added one', 'Use the same extra passphrase.'),
+      ]) ...[
+        SignerCard(
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Icon(
+              _usePassphrase == value
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
+            ),
+            title: Text(title),
+            subtitle: Text(detail),
+            selected: _usePassphrase == value,
+            onTap: _busy
+                ? null
+                : () => setState(() {
+                    _usePassphrase = value;
+                    _passphrase.clear();
+                    _passphraseConfirmation.clear();
+                  }),
+          ),
         ),
-      ),
-      if (_inspection?.suggestions.isNotEmpty == true) ...[
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final word in _inspection!.suggestions)
-              ActionChip(
-                label: Text(
-                  word,
-                  style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
-                ),
-                onPressed: () {
-                  final value = _phrase.text.replaceFirst(
-                    RegExp(r'\S+$'),
-                    '$word ',
-                  );
-                  _phrase.value = TextEditingValue(
-                    text: value,
-                    selection: TextSelection.collapsed(offset: value.length),
-                  );
-                },
-              ),
-          ],
-        ),
+        const SizedBox(height: 10),
       ],
-      const SizedBox(height: 24),
+      if (_usePassphrase) ...[
+        _secretField(_passphrase, 'Extra passphrase', obscure: true),
+        const SizedBox(height: 10),
+        _secretField(
+          _passphraseConfirmation,
+          'Confirm extra passphrase',
+          obscure: true,
+        ),
+        const SizedBox(height: 12),
+      ],
       const QuietNotice(
-        'Type only on this phone. Zigner turns off keyboard suggestions and learning for this field.',
+        "A different passphrase opens a different wallet. Use the exact passphrase from your backup.",
       ),
     ],
-    _SetupStep.passphrase => [
-      QuietNotice(
-        '${_inspection?.count ?? ''} recovery words · checksum checked',
+    _SetupStep.found => const [
+      SignerCard(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: InfoRow(
+          icon: Icons.check_circle_outline,
+          title: 'Main account',
+          detail: 'Zcash testnet · Account 0',
+        ),
       ),
-      const SizedBox(height: 20),
-      _passphraseFields(creating: false),
     ],
     _SetupStep.protect => [
       SignerCard(
@@ -768,16 +840,18 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             ],
     _SetupStep.import => [
       _primary(
-        'Continue',
+        _inspection?.valid == true
+            ? 'Continue'
+            : 'Continue after all $_wordCount words',
         _inspection?.valid == true ? () => _go(_SetupStep.passphrase) : null,
       ),
     ],
-    _SetupStep.passphrase => [
-      _primary(
-        _usePassphrase
-            ? 'Continue with passphrase'
-            : 'Continue without passphrase',
-        _prepareImport,
+    _SetupStep.passphrase => [_primary('Continue', _prepareImport)],
+    _SetupStep.found => [
+      _primary('Continue', () => _go(_SetupStep.protect)),
+      TextButton(
+        onPressed: _busy ? null : () => _reset(next: _SetupStep.import),
+        child: const Text('Check my words'),
       ),
     ],
     _SetupStep.protect => [
@@ -902,16 +976,186 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       ],
     ],
   );
+  Widget _restoreWords() {
+    final index = _activeWord;
+    final prefix = index == null ? '' : _words[index].text.trim().toLowerCase();
+    final suggestions = prefix.isEmpty
+        ? const <String>[]
+        : _wordList
+              .where((word) => word != prefix && word.startsWith(prefix))
+              .take(5);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final theme = Theme.of(context);
+            final columns = MediaQuery.textScalerOf(context).scale(12) > 15
+                ? 3
+                : 5;
+            final width = (constraints.maxWidth - (columns - 1) * 6) / columns;
+            return Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final count in [12, 15, 18, 21, 24])
+                  SizedBox(
+                    width: width,
+                    child: Semantics(
+                      selected: _wordCount == count,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          backgroundColor: _wordCount == count
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.surface,
+                          foregroundColor: _wordCount == count
+                              ? theme.colorScheme.onPrimary
+                              : theme.colorScheme.onSurface,
+                          textStyle: const TextStyle(
+                            fontFamily: 'Geist',
+                            fontSize: 12,
+                          ),
+                        ),
+                        onPressed: _busy
+                            ? null
+                            : () {
+                                FocusScope.of(context).unfocus();
+                                for (final word in _words.skip(count)) {
+                                  word.clear();
+                                }
+                                setState(() {
+                                  _wordCount = count;
+                                  _activeWord = null;
+                                });
+                                _phraseChanged();
+                              },
+                        child: Text(
+                          '$count words',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final glyph = MediaQuery.textScalerOf(context).scale(14);
+            final columns = glyph > 23
+                ? 1
+                : glyph > 18 || constraints.maxWidth < 315
+                ? 2
+                : 3;
+            final width = (constraints.maxWidth - (columns - 1) * 6) / columns;
+            return Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < _wordCount; i++)
+                  SizedBox(width: width, child: _wordField(i)),
+              ],
+            );
+          },
+        ),
+        if (index != null && suggestions.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final word in suggestions)
+                ActionChip(
+                  label: Text(
+                    word,
+                    style: const TextStyle(fontFamily: 'GeistMono'),
+                  ),
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          _words[index].text = word;
+                          _phraseChanged();
+                          _nextWord(index);
+                        },
+                ),
+            ],
+          ),
+        ],
+        if (_inspection case final inspection?) ...[
+          const SizedBox(height: 12),
+          QuietNotice(
+            inspection.valid
+                ? 'Checksum looks right'
+                : 'Check each word and its position.',
+            tone: inspection.valid ? NoticeTone.success : NoticeTone.danger,
+          ),
+        ],
+      ],
+    );
+  }
+
+  void _nextWord(int index) {
+    if (index + 1 < _wordCount) {
+      _wordFocus[index + 1].requestFocus();
+    } else {
+      FocusScope.of(context).unfocus();
+    }
+  }
+
+  Widget _wordField(int index) => Semantics(
+    label: 'Word ${index + 1}',
+    child: TextField(
+      key: ValueKey('restore-word-$index'),
+      controller: _words[index],
+      focusNode: _wordFocus[index],
+      enabled: !_busy,
+      textInputAction: index + 1 < _wordCount
+          ? TextInputAction.next
+          : TextInputAction.done,
+      onChanged: (_) => _phraseChanged(),
+      onSubmitted: (_) => _nextWord(index),
+      autocorrect: false,
+      enableSuggestions: false,
+      enableIMEPersonalizedLearning: false,
+      autofillHints: null,
+      enableInteractiveSelection: false,
+      keyboardType: TextInputType.visiblePassword,
+      textCapitalization: TextCapitalization.none,
+      maxLength: 16,
+      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z]'))],
+      style: const TextStyle(fontFamily: 'GeistMono', fontSize: 14),
+      decoration: InputDecoration(
+        constraints: const BoxConstraints(minHeight: 44),
+        fillColor: _words[index].text.isEmpty && _activeWord != index
+            ? Theme.of(context).colorScheme.surfaceContainerHighest
+            : Theme.of(context).colorScheme.surface,
+        prefixIconConstraints: const BoxConstraints(
+          minWidth: 26,
+          minHeight: 44,
+        ),
+        prefixIcon: Center(
+          widthFactor: 1,
+          child: Text(
+            '${index + 1}'.padLeft(2, '0'),
+            style: const TextStyle(fontFamily: 'GeistMono', fontSize: 10),
+          ),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        counterText: '',
+      ),
+    ),
+  );
+
   Widget _secretField(
     TextEditingController controller,
     String label, {
-    bool multiline = false,
     bool obscure = false,
   }) => TextField(
     controller: controller,
     enabled: !_busy,
-    minLines: multiline ? 5 : 1,
-    maxLines: multiline ? 7 : 1,
     obscureText: obscure,
     autocorrect: false,
     enableSuggestions: false,
@@ -922,11 +1166,9 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     smartQuotesType: SmartQuotesType.disabled,
     keyboardType: TextInputType.visiblePassword,
     textCapitalization: TextCapitalization.none,
-    maxLength: multiline ? 1024 : 256,
+    maxLength: 256,
     style: const TextStyle(fontFamily: 'GeistMono', fontSize: 14, height: 1.8),
-    inputFormatters: multiline
-        ? null
-        : [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
+    inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
     decoration: InputDecoration(
       labelText: label,
       alignLabelWithHint: true,

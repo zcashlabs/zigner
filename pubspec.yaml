@@ -59,6 +59,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - android/app/src/main/res/raw/bip39_english.txt
     - assets/fonts/lora-OFL.txt
     - assets/fonts/geist-OFL.txt
     - assets/fonts/geistmono-OFL.txt

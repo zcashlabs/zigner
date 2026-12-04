@@ -63,25 +63,24 @@ void main() {
     await tap('Get started');
     await tap('Continue');
     await tap('I have a recovery phrase');
-    await tester.enterText(
-      find.byType(TextField),
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
-    );
+    await tap('12 words');
+    for (var i = 0; i < 12; i++) {
+      final field = find.byKey(ValueKey('restore-word-$i'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, i == 11 ? 'about' : 'abandon');
+    }
     await until(
       () =>
-          tester
-              .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Continue'),
-              )
-              .onPressed !=
+          tester.widget<FilledButton>(find.byType(FilledButton)).onPressed !=
           null,
       'Phrase validation',
     );
     await tap('Continue');
-    await tap('I used an extra passphrase');
+    await tap('Yes, I added one');
     await tester.enterText(find.byType(TextField).at(0), 'TREZOR');
     await tester.enterText(find.byType(TextField).at(1), 'TREZOR');
-    await tap('Continue with passphrase');
+    await tap('Continue');
+    await tap('Continue');
     // Avoid pumpAndSettle here: the app waits on a real system authentication.
     await tester.tap(find.text('Lock with fingerprint or PIN'));
     // ignore: avoid_print

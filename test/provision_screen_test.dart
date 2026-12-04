@@ -136,12 +136,21 @@ void main() {
     await tap(tester, "I'm ready — show my words");
   }
 
+  Future<void> enterPublicPhrase(WidgetTester tester) async {
+    await tap(tester, '12 words');
+    for (final (index, word) in publicPhrase.split(' ').indexed) {
+      final field = find.byKey(ValueKey('restore-word-$index'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, word);
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+  }
+
   Future<void> enterImport(WidgetTester tester) async {
     await choose(tester);
     await tap(tester, 'I have a recovery phrase');
-    await tester.enterText(find.byType(TextField), publicPhrase);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await enterPublicPhrase(tester);
     await tap(tester, 'Continue');
   }
 
@@ -245,30 +254,30 @@ void main() {
       await show(tester);
       await choose(tester);
       await tap(tester, 'I have a recovery phrase');
-      final field = tester.widget<TextField>(find.byType(TextField));
+      final field = tester.widget<TextField>(find.byType(TextField).first);
       expect(field.enableIMEPersonalizedLearning, false);
       expect(field.autocorrect, false);
       expect(field.enableInteractiveSelection, false);
-      await tester.enterText(find.byType(TextField), 'invalid test phrase');
+      await tester.enterText(find.byType(TextField).first, 'invalid');
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue'))
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Continue after all 24 words'),
+            )
             .onPressed,
         isNull,
       );
-      await tester.enterText(find.byType(TextField), publicPhrase);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
+      await enterPublicPhrase(tester);
       await tap(tester, 'Continue');
-      await tap(tester, 'I used an extra passphrase');
+      await tap(tester, 'Yes, I added one');
       await tester.enterText(find.byType(TextField).at(0), 'public-pass');
       await tester.enterText(find.byType(TextField).at(1), 'mismatch');
-      await tap(tester, 'Continue with passphrase');
+      await tap(tester, 'Continue');
       expect(calls.any((c) => c.method == 'prepareImport'), false);
       await tester.enterText(find.byType(TextField).at(1), 'public-pass');
-      await tap(tester, 'Continue with passphrase');
+      await tap(tester, 'Continue');
       expect(
         calls
             .lastWhere((c) => c.method == 'prepareImport')
@@ -277,26 +286,25 @@ void main() {
       );
       expect(field.controller!.text, isEmpty);
       expect(find.byType(TextField), findsNothing);
+      expect(find.text('Your recovery words are valid.'), findsOneWidget);
+      await tap(tester, 'Continue');
       await tap(tester, 'Lock with fingerprint or PIN');
       expect(find.text('Show this code to Vizor.'), findsOneWidget);
     },
   );
-  vaultTest(
-    'unavailable hardware blocks setup',
-    (tester) async {
-      await show(
-        tester,
-        status: const VaultStatus(
-          hasSigner: false,
-          ready: false,
-          protection: 'unavailable',
-          error: 'Set a device PIN first.',
-        ),
-      );
-      expect(find.text('Create a new signer'), findsNothing);
-      expect(find.text('Set a device PIN first.'), findsOneWidget);
-    },
-  );
+  vaultTest('unavailable hardware blocks setup', (tester) async {
+    await show(
+      tester,
+      status: const VaultStatus(
+        hasSigner: false,
+        ready: false,
+        protection: 'unavailable',
+        error: 'Set a device PIN first.',
+      ),
+    );
+    expect(find.text('Create a new signer'), findsNothing);
+    expect(find.text('Set a device PIN first.'), findsOneWidget);
+  });
   vaultTest('background abandons recovery words and unsaved draft', (
     tester,
   ) async {
@@ -314,7 +322,8 @@ void main() {
   ) async {
     await show(tester);
     await enterImport(tester);
-    await tap(tester, 'Continue without passphrase');
+    await tap(tester, 'Continue');
+    await tap(tester, 'Continue');
     cancelAuthentication = true;
     await tap(tester, 'Lock with fingerprint or PIN');
     expect(find.text('Authentication cancelled.'), findsOneWidget);
@@ -331,7 +340,7 @@ void main() {
     await enterImport(tester);
     importGate = Completer<void>();
     rejectImport = true;
-    await tester.tap(find.text('Continue without passphrase'));
+    await tester.tap(find.text('Continue'));
     await tester.pump();
     background(tester);
     importGate!.complete();
@@ -340,7 +349,7 @@ void main() {
     expect(completed, false);
     await tap(tester, 'I have a recovery phrase');
     expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
       isEmpty,
     );
   });
