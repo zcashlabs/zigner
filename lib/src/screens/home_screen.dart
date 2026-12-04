@@ -44,9 +44,13 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
+      final retry = await Navigator.of(context).push<bool>(
         MaterialPageRoute(builder: (_) => RequestRejectedScreen(reason: '$e')),
       );
+      if (mounted && retry == true) {
+        setState(() => _busy = false);
+        return _scan();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -195,7 +199,9 @@ class _HomeScreenState extends State<HomeScreen> {
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: warning ? Theme.of(context).colorScheme.surfaceContainerHighest : Theme.of(context).colorScheme.surface,
+          color: warning
+              ? Theme.of(context).colorScheme.surfaceContainerHighest
+              : Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(99),
         ),
         child: Row(
@@ -211,7 +217,9 @@ class _HomeScreenState extends State<HomeScreen> {
               label,
               style: TextStyle(
                 fontSize: 11,
-                color: warning ? SignerColors.gold : Theme.of(context).colorScheme.onSurfaceVariant,
+                color: warning
+                    ? SignerColors.gold
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],
@@ -221,26 +229,107 @@ class _HomeScreenState extends State<HomeScreen> {
 
 class RequestRejectedScreen extends StatelessWidget {
   const RequestRejectedScreen({super.key, required this.reason});
+
   final String reason;
+
   @override
   Widget build(BuildContext context) => SignerPage(
-    onBack: () => Navigator.pop(context),
-    title: 'This request\ncan’t be signed.',
-    description: 'Your signer hasn’t signed anything. Check the request in Vizor and try again.',
-    footer: FilledButton(
-      onPressed: () => Navigator.pop(context),
-      child: const Text('Back to home'),
+    header: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        BackControl(
+          icon: Icons.close,
+          label: 'Close',
+          onPressed: () => Navigator.pop(context),
+        ),
+        const SignerChip('Nothing signed'),
+      ],
+    ),
+    footer: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Scan again'),
+        ),
+        const SizedBox(height: 10),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Back to home'),
+        ),
+      ],
     ),
     children: [
-      const Padding(
-        padding: EdgeInsets.all(24),
-        child: Icon(
-          Icons.info_outline_rounded,
-          size: 64,
-          color: SignerColors.gold,
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox.square(
+          dimension: 56,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFF3B1817)
+                  : const Color(0xFFF7E2E0),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              Icons.error_outline,
+              size: 28,
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ),
         ),
       ),
-      QuietNotice(reason, warning: true),
+      const SizedBox(height: 20),
+      Text(
+        "This code can't be signed.",
+        style: Theme.of(context).textTheme.displaySmall,
+      ),
+      const SizedBox(height: 12),
+      Text(
+        'Zigner could not review this request. Nothing was signed and your funds are safe.',
+        style: Theme.of(context).textTheme.bodyLarge,
+      ),
+      const SizedBox(height: 20),
+      const Eyebrow('Try this'),
+      const SizedBox(height: 8),
+      const SignerCard(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          children: [
+            InfoRow(
+              icon: Icons.qr_code_scanner_rounded,
+              title: 'Scan the code again',
+              detail: 'Hold steady until all parts are read.',
+            ),
+            Divider(height: 1),
+            InfoRow(
+              icon: Icons.hub_outlined,
+              title: "Check Vizor's network",
+              detail: 'Both apps must be on testnet.',
+            ),
+            Divider(height: 1),
+            InfoRow(
+              icon: Icons.system_update_outlined,
+              title: 'Update both apps',
+              detail: 'Older versions may use a different format.',
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 20),
+      SignerCard(
+        padding: EdgeInsets.zero,
+        child: ExpansionTile(
+          title: const Text('Technical details'),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+          children: [
+            SelectableText(
+              reason,
+              style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
+            ),
+          ],
+        ),
+      ),
     ],
   );
 }

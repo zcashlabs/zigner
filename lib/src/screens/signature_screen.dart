@@ -2,47 +2,72 @@ import 'package:flutter/material.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
+import '../util/zec_format.dart';
 import '../widgets/animated_ur_qr.dart';
+import '../widgets/vault_illustration.dart';
 
 class SignatureScreen extends StatelessWidget {
-  const SignatureScreen({super.key, required this.signature});
+  const SignatureScreen({
+    super.key,
+    required this.signature,
+    this.approvedTotal,
+  });
+
   final SignedBatchResult signature;
+  final BigInt? approvedTotal;
+
   @override
   Widget build(BuildContext context) => SignerPage(
     header: const Row(
       children: [
         Expanded(child: ZignerBrand()),
         SizedBox(width: 12),
-        TestnetBadge(),
+        SignerChip('Signed', tone: NoticeTone.success),
       ],
     ),
-    title: 'Signed.\nNow show this to Vizor.',
-    description: 'Scan this animated QR with Vizor to pass the signatures back. Keep this screen open until it finishes.',
     footer: FilledButton(
-      onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
-      child: const Text('Done'),
+      onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
+      child: const Text('Vizor has it — done'),
     ),
     children: [
-      const Center(
-        child: Icon(
-          Icons.check_circle_outline_rounded,
-          color: SignerColors.mint,
-          size: 48,
-        ),
-      ),
-      const SizedBox(height: 24),
-      Center(child: AnimatedUrQr(parts: signature.urParts)),
-      const SizedBox(height: 24),
-      SignerCard(
-        child: InfoRow(
-          icon: Icons.check_rounded,
-          title: '${signature.signatureCount} spend signatures ready',
-          detail: 'Request ${signature.requestIdHex}',
-        ),
+      Row(
+        children: [
+          const VaultIllustration(
+            VaultIllustrationKind.seal,
+            width: 65,
+            height: 56,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Eyebrow(
+                  approvedTotal == null
+                      ? '${signature.signatureCount} signatures ready'
+                      : '${formatZec(approvedTotal!)} in approved outputs',
+                ),
+                Text(
+                  'Now show this to Vizor.',
+                  style: Theme.of(context).textTheme.displaySmall
+                      ?.copyWith(fontSize: 26, height: 32 / 26),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
       const SizedBox(height: 16),
-      const QuietNotice(
-        'Your keys stay here. Vizor will finalize and broadcast the transaction after receiving this response.',
+      Text(
+        'Vizor scans this code to receive your signature, then sends the payment.',
+        style: Theme.of(context).textTheme.bodyLarge,
+      ),
+      const SizedBox(height: 16),
+      Center(
+        child: AnimatedUrQr(
+          parts: signature.urParts,
+          caption: 'Moving code · keep this screen open until Vizor confirms',
+        ),
       ),
     ],
   );

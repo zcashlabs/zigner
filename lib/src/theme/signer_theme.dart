@@ -203,15 +203,17 @@ class SignerCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: padding,
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surface,
+  Widget build(BuildContext context) => Material(
+    color: Theme.of(context).colorScheme.surface,
+    shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Theme.of(context).colorScheme.outline),
+      side: BorderSide(color: Theme.of(context).colorScheme.outline),
     ),
-    child: child,
+    clipBehavior: Clip.antiAlias,
+    child: SizedBox(
+      width: double.infinity,
+      child: Padding(padding: padding, child: child),
+    ),
   );
 }
 
@@ -292,19 +294,47 @@ class SignerPage extends StatelessWidget {
   );
 }
 
-class BackControl extends StatelessWidget {
-  const BackControl({super.key, required this.onPressed});
-  final VoidCallback onPressed;
+class Eyebrow extends StatelessWidget {
+  const Eyebrow(this.text, {super.key});
+
+  final String text;
+
   @override
-  Widget build(BuildContext context) => IconButton.filledTonal(
+  Widget build(BuildContext context) => Text(
+    text.toUpperCase(),
+    style: TextStyle(
+      fontFamily: 'GeistMono',
+      fontSize: 11,
+      letterSpacing: 1.1,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    ),
+  );
+}
+
+class BackControl extends StatelessWidget {
+  const BackControl({
+    super.key,
+    required this.onPressed,
+    this.icon = Icons.chevron_left_rounded,
+    this.label = 'Go back',
+  });
+
+  final VoidCallback? onPressed;
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => IconButton.outlined(
     onPressed: onPressed,
-    tooltip: 'Go back',
+    tooltip: label,
     style: IconButton.styleFrom(
+      foregroundColor: Theme.of(context).colorScheme.onSurface,
       backgroundColor: Theme.of(context).colorScheme.surface,
+      side: BorderSide(color: Theme.of(context).colorScheme.outline),
       minimumSize: const Size(44, 44),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
     ),
-    icon: const Icon(Icons.arrow_back_rounded, size: 21),
+    icon: Icon(icon, size: 20),
   );
 }
 

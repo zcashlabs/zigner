@@ -46,66 +46,139 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SignerPage(
-    onBack: () => Navigator.pop(context),
-    title: 'Scan a request.',
-    description: 'Point your camera at the animated QR in Vizor. It reads automatically.',
-    footer: const Text(
-      'Your camera reads requests only. Nothing is signed until you review and unlock.',
-      textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 12, height: 1.5),
-    ),
-    children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: AspectRatio(
-          aspectRatio: 1,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              QrCamera(onCode: _onCode),
-              IgnorePointer(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: CustomPaint(painter: _ScannerFramePainter()),
-                ),
+  Widget build(BuildContext context) => Theme(
+    data: ZignerTheme.build(Brightness.dark)
+        .copyWith(scaffoldBackgroundColor: const Color(0xFF141314)),
+    child: SignerPage(
+      header: Row(
+        children: [
+          BackControl(
+            icon: Icons.close,
+            label: 'Close scanner',
+            onPressed: () => Navigator.pop(context),
+          ),
+          const Expanded(child: Center(child: Eyebrow('Camera · Offline'))),
+          const SizedBox(width: 44),
+        ],
+      ),
+      footer: Theme(
+        data: ZignerTheme.build(Brightness.light),
+        child: Builder(
+          builder: (context) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Eyebrow(
+                          _progress == 0
+                              ? 'Waiting for a request'
+                              : 'Reading code',
+                        ),
+                      ),
+                      if (_progress > 0)
+                        Text(
+                          '$_progress%',
+                          style: const TextStyle(fontFamily: 'GeistMono'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      for (var index = 0; index < 5; index++)
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(right: index == 4 ? 0 : 6),
+                            child: LinearProgressIndicator(
+                              value: ((_progress - index * 20) / 20).clamp(
+                                0.0,
+                                1.0,
+                              ),
+                              minHeight: 4,
+                              color: Theme.of(context).colorScheme.onSurface,
+                              backgroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .outline,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Point at the code in Vizor.',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    "Hold steady — the code moves. Nothing is signed until you've checked it on the next screen.",
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  if (_error case final error?)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Technical details'),
+                      children: [
+                        SelectableText(
+                          error,
+                          style: const TextStyle(
+                            fontFamily: 'GeistMono',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
-      const SizedBox(height: 24),
-      LinearProgressIndicator(
-        value: _progress / 100,
-        minHeight: 4,
-        borderRadius: BorderRadius.circular(4),
-        color: SignerColors.mint,
-        backgroundColor: Theme.of(context).colorScheme.outline,
-      ),
-      const SizedBox(height: 12),
-      Text(
-        _progress == 0
-            ? 'Waiting for a request'
-            : 'Reading animated QR · $_progress%',
-        textAlign: TextAlign.center,
-      ),
-      const SizedBox(height: 24),
-      QuietNotice(
-        _error ?? 'Hold the phone steady, about 20 cm from the screen. Keep the whole QR inside the frame.',
-        warning: _error != null,
-      ),
-    ],
+      children: [
+        SizedBox(
+          height: ((MediaQuery.sizeOf(context).height - 600) * .56)
+              .clamp(8, 138)
+              .toDouble(),
+        ),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 280),
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  QrCamera(onCode: _onCode),
+                  const IgnorePointer(
+                    child: CustomPaint(painter: _ScannerFramePainter()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }
 
 class _ScannerFramePainter extends CustomPainter {
+  const _ScannerFramePainter();
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = SignerColors.mint
+      ..color = SignerColors.gold
       ..strokeWidth = 4
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
+      ..strokeCap = StrokeCap.square;
     const corner = 42.0;
     final path = Path()
       ..moveTo(0, corner)

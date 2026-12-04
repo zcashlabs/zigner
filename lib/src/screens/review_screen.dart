@@ -17,131 +17,9 @@ class ReviewScreen extends StatefulWidget {
 
 class _ReviewScreenState extends State<ReviewScreen> {
   bool _confirmed = false;
-  @override
-  Widget build(BuildContext context) {
-    final review = widget.review;
-    return SignerPage(
-      onBack: () => Navigator.pop(context),
-      title: 'Take a moment.\nCheck the request.',
-      description: 'Only approve a request you intended to make in Vizor.',
-      footer: FilledButton.icon(
-        onPressed: _confirmed
-            ? () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      ConfirmSignScreen(review: review, cbor: widget.cbor),
-                ),
-              )
-            : null,
-        icon: const Icon(Icons.arrow_forward_rounded),
-        label: const Text('Continue to signing'),
-      ),
-      children: [
-        SignerCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'VISIBLE OUTPUTS',
-                style: TextStyle(fontSize: 11, letterSpacing: 1.3),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                formatZec(review.visibleOutputTotalZat),
-                style: Theme.of(context).textTheme.displaySmall
-                    ?.copyWith(color: SignerColors.mint),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                '${review.transactionCount} transaction${review.transactionCount == 1 ? '' : 's'} · Testnet',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Requests with transparent or Sapling outputs are refused, so every output is listed below. This total may include change and excludes the fee.',
-                style: TextStyle(fontSize: 13, height: 1.55),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        for (final (index, output) in review.outputs.indexed) ...[
-          SignerCard(child: _detail('Output ${index + 1}', output, mono: true)),
-          const SizedBox(height: 12),
-        ],
-        SignerCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _detail('Network fee', 'Not supplied by this review'),
-              const Divider(height: 32),
-              _detail(
-                'Spend counts',
-                '${review.orchardSpendCount} Orchard · ${review.ironwoodSpendCount} Ironwood',
-              ),
-              const Divider(height: 32),
-              _detail('Request ID', review.requestIdHex, mono: true),
-              const Divider(height: 32),
-              _detail('Request fingerprint', review.requestDigest, mono: true),
-            ],
-          ),
-        ),
-        for (final warning in review.warnings) ...[
-          const SizedBox(height: 12),
-          QuietNotice(warning, warning: true),
-        ],
-        const SizedBox(height: 24),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          value: _confirmed,
-          onChanged: (v) => setState(() => _confirmed = v ?? false),
-          title: const Text(
-            'I reviewed the visible outputs and the review limitations.',
-            style: TextStyle(fontSize: 14),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _detail(String label, String value, {bool mono = false}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        label,
-        style: const TextStyle(fontSize: 12),
-      ),
-      const SizedBox(height: 8),
-      SelectableText(
-        value,
-        style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurface,
-          fontFamily: mono ? 'GeistMono' : 'Geist',
-          fontSize: 14,
-          height: 1.6,
-        ),
-      ),
-    ],
-  );
-}
-
-class ConfirmSignScreen extends StatefulWidget {
-  const ConfirmSignScreen({
-    super.key,
-    required this.review,
-    required this.cbor,
-  });
-  final BatchReview review;
-  final Uint8List cbor;
-  @override
-  State<ConfirmSignScreen> createState() => _ConfirmSignScreenState();
-}
-
-class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
   bool _signing = false;
   String? _error;
+
   Future<void> _sign() async {
     if (_signing) return;
     setState(() {
@@ -157,7 +35,10 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
       Navigator.pushReplacement<void, void>(
         context,
         MaterialPageRoute(
-          builder: (_) => SignatureScreen(signature: signature),
+          builder: (_) => SignatureScreen(
+            signature: signature,
+            approvedTotal: widget.review.visibleOutputTotalZat,
+          ),
         ),
       );
     } catch (e) {
@@ -170,71 +51,287 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_signing,
-    child: SignerPage(
-      onBack: _signing ? null : () => Navigator.pop(context),
-      title: 'Ready to sign?',
-      description: 'Unlock with Android to create signatures for the request you just reviewed.',
-      footer: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) {
+    final review = widget.review;
+    final outputs = review.outputs.map((output) {
+      final parts = output.split(' zat → ');
+      final amount = parts.length == 2 ? BigInt.tryParse(parts.first) : null;
+      return (amount: amount, address: amount == null ? output : parts.last);
+    }).toList();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return PopScope(
+      canPop: !_signing,
+      child: SignerPage(
+        header: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            BackControl(
+              icon: Icons.close,
+              label: 'Cancel',
+              onPressed: _signing ? null : () => Navigator.pop(context),
+            ),
+            const TestnetBadge(),
+          ],
+        ),
+        footer: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.icon(
+              onPressed: _confirmed && !_signing ? _sign : null,
+              style: ZignerTheme.goldButton,
+              icon: const Icon(Icons.fingerprint_rounded, size: 20),
+              label: Text(_signing ? 'Signing request…' : 'Approve and sign'),
+            ),
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: _signing ? null : () => Navigator.pop(context),
+              child: const Text("This isn't mine — reject"),
+            ),
+          ],
+        ),
         children: [
-          FilledButton.icon(
-            onPressed: _signing ? null : _sign,
-            icon: const Icon(Icons.fingerprint_rounded),
-            label: Text(_signing ? 'Signing request…' : 'Unlock to sign'),
-          ),
+          const Eyebrow('Check before you sign'),
           const SizedBox(height: 8),
-          TextButton(
-            onPressed: _signing ? null : () => Navigator.pop(context),
-            child: const Text('Go back and review'),
+          Text(
+            'Is this the payment you made in Vizor?',
+            style: theme.textTheme.displaySmall?.copyWith(
+              fontSize: 28,
+              height: 34 / 28,
+            ),
+            textWidthBasis: TextWidthBasis.longestLine,
+          ),
+          const SizedBox(height: 14),
+          SignerCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Listed outputs', style: theme.textTheme.bodySmall),
+                Text.rich(
+                  TextSpan(
+                    text: formatZec(review.visibleOutputTotalZat)
+                        .replaceFirst(' ZEC', ''),
+                    children: [
+                      TextSpan(
+                        text: ' ZEC',
+                        style: TextStyle(
+                          fontSize: 18,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  style: theme.textTheme.displayMedium?.copyWith(
+                    fontSize: 40,
+                    height: 46 / 40,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'May include change returning to you. Excludes the network fee.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 14),
+                for (final output in outputs) ...[
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('To', style: theme.textTheme.bodySmall),
+                              _address(context, output.address),
+                            ],
+                          ),
+                        ),
+                        if (output.amount case final amount?)
+                          Text(
+                            formatZec(amount).replaceFirst(' ZEC', ''),
+                            style: const TextStyle(
+                              fontFamily: 'GeistMono',
+                              fontSize: 15,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                const Divider(height: 1),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Network fee', style: theme.textTheme.bodySmall),
+                    const Text(
+                      'Unavailable',
+                      style: TextStyle(fontFamily: 'GeistMono'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SignerCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              dense: true,
+              title: const Text('Full addresses & technical details'),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+              onTap: _signing
+                  ? null
+                  : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => ReviewDetailsScreen(review: review),
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _confirmed,
+            onChanged: _signing
+                ? null
+                : (value) => setState(() => _confirmed = value ?? false),
+            title: const Text(
+              'The addresses and amounts match what I entered in Vizor.',
+            ),
+          ),
+          for (final warning in review.warnings.where(
+            (warning) => !warning.startsWith('Testnet only.'),
+          ))
+            QuietNotice(warning, warning: true),
+          if (_error case final error?)
+            QuietNotice(error, tone: NoticeTone.danger),
+        ],
+      ),
+    );
+  }
+
+  Widget _address(BuildContext context, String address) {
+    final display = const TextStyle(fontFamily: 'GeistMono', fontSize: 14);
+    if (address.length <= 18) return Text(address, style: display);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final highlight = TextStyle(
+      backgroundColor: ZignerTheme.goldWell(context),
+      color: dark ? const Color(0xFFF6CB5E) : SignerColors.ink,
+      fontWeight: FontWeight.w500,
+    );
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: address.substring(0, 9), style: highlight),
+          const TextSpan(text: '…'),
+          TextSpan(
+            text: address.substring(address.length - 6),
+            style: highlight,
           ),
         ],
       ),
+      style: display,
+    );
+  }
+}
+
+class ReviewDetailsScreen extends StatelessWidget {
+  const ReviewDetailsScreen({super.key, required this.review});
+
+  final BatchReview review;
+
+  @override
+  Widget build(BuildContext context) => SignerPage(
+    header: Row(
       children: [
-        const Padding(
-          padding: EdgeInsets.all(24),
-          child: Icon(
-            Icons.fingerprint_rounded,
-            color: SignerColors.mint,
-            size: 72,
-          ),
+        BackControl(onPressed: () => Navigator.pop(context)),
+        const Expanded(
+          child: Text('Technical details', textAlign: TextAlign.center),
         ),
-        SignerCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'VISIBLE OUTPUTS',
-                style: TextStyle(fontSize: 11, letterSpacing: 1),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                formatZec(widget.review.visibleOutputTotalZat),
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Request ${widget.review.requestIdHex}',
-                style: const TextStyle(
-                  fontFamily: 'GeistMono',
-                  fontSize: 12,
-                  height: 1.6,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
-        const QuietNotice(
-          'Signing authorizes this request. Vizor still needs to receive the signatures and broadcast the transaction.',
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 16),
-          QuietNotice(_error!, warning: true),
-        ],
+        const SizedBox(width: 44),
       ],
     ),
+    footer: OutlinedButton(
+      onPressed: () => Navigator.pop(context),
+      child: const Text('Back to review'),
+    ),
+    children: [
+      for (final (index, output) in review.outputs.indexed) ...[
+        SignerCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: _output(context, index + 1, output),
+        ),
+        const SizedBox(height: 12),
+      ],
+      SignerCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            _detail('Network fee', 'Unavailable'),
+            const Divider(),
+            _detail(
+              'Spends',
+              '${review.orchardSpendCount} Orchard · ${review.ironwoodSpendCount} Ironwood',
+            ),
+            const Divider(),
+            _detail('Request ID', review.requestIdHex),
+            const Divider(),
+            _detail('Fingerprint', review.requestDigest),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      Text(
+        'Requests with transparent or Sapling outputs are refused, so every output is listed above.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ],
+  );
+
+  Widget _output(BuildContext context, int index, String output) {
+    final separator = output.indexOf(' zat → ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Eyebrow('Output $index'),
+            if (separator >= 0)
+              Text(
+                '${output.substring(0, separator)} zat',
+                style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SelectableText(
+          separator < 0
+              ? output
+              : output.substring(separator + ' zat → '.length),
+          style: const TextStyle(
+            fontFamily: 'GeistMono',
+            fontSize: 12,
+            height: 1.5,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _detail(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Eyebrow(label),
+      const SizedBox(height: 6),
+      SelectableText(
+        value,
+        style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
+      ),
+    ],
   );
 }
