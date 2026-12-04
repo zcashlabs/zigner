@@ -60,8 +60,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            SettingsScreen(onLock: widget.onLock, onErased: widget.onErased),
+        builder: (_) => SettingsScreen(
+          onLock: widget.onLock,
+          onErased: widget.onErased,
+          backupChecked: _status.backupChecked,
+          version: _status.version,
+        ),
       ),
     );
     if (mounted) {

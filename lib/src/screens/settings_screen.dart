@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
+import '../widgets/vault_illustration.dart';
 import 'account_export_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -12,53 +13,126 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.onLock,
     required this.onErased,
+    this.backupChecked = false,
+    this.version,
   });
+
   final VoidCallback onLock, onErased;
+  final bool backupChecked;
+  final String? version;
+
   @override
   Widget build(BuildContext context) => SignerPage(
-    onBack: () => Navigator.pop(context),
+    header: Row(
+      children: [
+        BackControl(onPressed: () => Navigator.pop(context)),
+        const Expanded(child: Text('Settings', textAlign: TextAlign.center)),
+        const SizedBox(width: 44),
+      ],
+    ),
+    footer: OutlinedButton.icon(
+      onPressed: () => Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => EraseSignerScreen(onErased: onErased),
+        ),
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Theme.of(context).colorScheme.error,
+        side: BorderSide(
+          color: Theme.of(context).colorScheme.error.withValues(alpha: .45),
+        ),
+      ),
+      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+      label: const Text('Erase this wallet'),
+    ),
     children: [
-      const SignerCard(
-        child: InfoRow(
-          icon: Icons.key_outlined,
-          title: 'Main account',
-          detail: 'Account 0 · Zcash Testnet',
+      SignerCard(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            const ZignerMark(),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Main account',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  Text(
+                    'Zcash testnet · Account 0',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
-      const SizedBox(height: 24),
-      _row(
-        context,
-        Icons.qr_code_2_rounded,
-        'Show account QR',
-        'Connect viewing access to Vizor',
-        () => Navigator.push<void>(
-          context,
-          MaterialPageRoute(builder: (_) => const AccountExportScreen()),
+      const SizedBox(height: 22),
+      const Eyebrow('Backup & access'),
+      const SizedBox(height: 8),
+      SignerCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            _row(
+              Icons.fact_check_outlined,
+              'Practice backup check',
+              backupChecked
+                  ? 'Backup checked'
+                  : 'Check three words from your paper',
+              () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const PracticeBackupScreen()),
+              ),
+            ),
+            const Divider(height: 1),
+            _row(
+              Icons.qr_code_2_rounded,
+              'Connect Vizor',
+              'Show your account code',
+              () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const AccountExportScreen()),
+              ),
+            ),
+            const Divider(height: 1),
+            _row(
+              Icons.lock_outline_rounded,
+              'Lock now',
+              'Needs your fingerprint or PIN to reopen',
+              onLock,
+            ),
+          ],
         ),
       ),
-      _row(
-        context,
-        Icons.fact_check_outlined,
-        'Practice backup check',
-        'Check three words from your paper',
-        () => Navigator.push<void>(
-          context,
-          MaterialPageRoute(builder: (_) => const PracticeBackupScreen()),
-        ),
-      ),
-      const Divider(height: 32),
-      _row(
-        context,
-        Icons.lock_outline_rounded,
-        'Lock now',
-        'Close this signer session',
-        onLock,
-      ),
-      const Divider(height: 32),
+      const SizedBox(height: 22),
       if (SignerAppearance.maybeOf(context) case final appearance?) ...[
-        Text('Appearance', style: Theme.of(context).textTheme.headlineSmall),
-        const SizedBox(height: 12),
+        const Eyebrow('Appearance'),
+        const SizedBox(height: 8),
         SegmentedButton<ThemeMode>(
+          showSelectedIcon: false,
+          style: ButtonStyle(
+            minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+            ),
+            side: WidgetStatePropertyAll(
+              BorderSide(color: Theme.of(context).colorScheme.outline),
+            ),
+            backgroundColor: WidgetStateProperty.resolveWith((states) {
+              final colors = Theme.of(context).colorScheme;
+              return states.contains(WidgetState.selected)
+                  ? colors.surface
+                  : colors.surfaceContainerHighest;
+            }),
+            foregroundColor: WidgetStatePropertyAll(
+              Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
           segments: const [
             ButtonSegment(value: ThemeMode.light, label: Text('Light')),
             ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
@@ -77,38 +151,37 @@ class SettingsScreen extends StatelessWidget {
             }
           },
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 22),
       ],
-      const SizedBox(height: 24),
-      OutlinedButton.icon(
-        onPressed: () => Navigator.push<void>(
-          context,
-          MaterialPageRoute(
-            builder: (_) => EraseSignerScreen(onErased: onErased),
-          ),
+      const Eyebrow('About'),
+      const SizedBox(height: 8),
+      SignerCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            const ListTile(
+              title: Text('Network'),
+              trailing: Text('Zcash testnet'),
+            ),
+            if (version case final value?) ...[
+              const Divider(height: 1),
+              ListTile(title: const Text('Version'), trailing: Text(value)),
+            ],
+          ],
         ),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: SignerColors.destructive,
-        ),
-        icon: const Icon(Icons.delete_outline_rounded),
-        label: const Text('Erase signer'),
       ),
     ],
   );
+
   Widget _row(
-    BuildContext context,
     IconData icon,
     String title,
     String detail,
     VoidCallback action,
   ) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(vertical: 8),
-    leading: Icon(icon, color: SignerColors.mint),
-    title: Text(
-      title,
-      style: const TextStyle(fontSize: 15),
-    ),
-    subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
+    leading: Icon(icon, size: 20),
+    title: Text(title),
+    subtitle: Text(detail),
     trailing: const Icon(Icons.chevron_right_rounded, size: 20),
     onTap: action,
   );
@@ -164,49 +237,44 @@ class _PracticeBackupScreenState extends State<PracticeBackupScreen>
 
   @override
   Widget build(BuildContext context) => SignerPage(
-    onBack: () => Navigator.pop(context),
-    title: _complete
-        ? 'Your backup\nlooks right.'
-        : 'Check your\npaper backup.',
+    header: Row(
+      children: [
+        BackControl(onPressed: _busy ? null : () => Navigator.pop(context)),
+        const Expanded(
+          child: Text('Practice check', textAlign: TextAlign.center),
+        ),
+        const SizedBox(width: 44),
+      ],
+    ),
+    title: _complete ? 'Your backup is good.' : 'Is your paper still right?',
     description: _complete
         ? 'All three words match. Keep your paper somewhere safe.'
-        : 'Grab your paper. Zigner will ask for three words without showing the full phrase.',
-    footer: _complete
-        ? FilledButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Done'),
-          )
-        : _questions == null
+        : 'A quick check, every few months. Nothing changes in your wallet.',
+    footer: _questions == null && !_complete
         ? FilledButton.icon(
             onPressed: _busy ? null : _start,
+            style: ZignerTheme.goldButton,
             icon: const Icon(Icons.fingerprint_rounded),
-            label: Text(
-              _busy ? 'Waiting for Android…' : 'Unlock to check backup',
-            ),
+            label: Text(_busy ? 'Waiting for Android…' : 'Unlock'),
           )
-        : null,
+        : TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(_complete ? 'Done' : 'Stop practice'),
+          ),
     children: [
       if (_complete)
-        const Padding(
-          padding: EdgeInsets.all(40),
-          child: Icon(
-            Icons.check_circle_outline_rounded,
-            color: SignerColors.mint,
-            size: 72,
-          ),
-        )
+        const VaultIllustration(VaultIllustrationKind.seal)
       else if (_questions != null)
         BackupQuiz(
           questions: _questions!,
+          showCorrectAnswerFeedback: true,
           onComplete: () => setState(() => _complete = true),
         )
       else
-        const QuietNotice(
-          'Android authentication is required to start this check. Your signer stays on this phone.',
-        ),
+        const QuietNotice('Unlock with Android to start the check.'),
       if (_error != null) ...[
         const SizedBox(height: 16),
-        QuietNotice(_error!, warning: true),
+        QuietNotice(_error!, tone: NoticeTone.danger),
       ],
     ],
   );
@@ -230,13 +298,13 @@ class _EraseSignerScreenState extends State<EraseSignerScreen> {
   }
 
   Future<void> _erase() async {
-    if (!_backup || _confirmation.text != 'erase' || _busy) return;
+    if (!_backup || _confirmation.text != 'ERASE' || _busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await const SeedVault().erase(_confirmation.text);
+      await const SeedVault().erase('erase');
       if (mounted) widget.onErased();
     } catch (e) {
       if (mounted) setState(() => _error = vaultErrorMessage(e));
@@ -246,60 +314,93 @@ class _EraseSignerScreenState extends State<EraseSignerScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SignerPage(
-    onBack: _busy ? null : () => Navigator.pop(context),
-    title: 'Erase this signer?',
-    description: 'This removes the encryption key and signer from this phone. Recovery requires your words and any extra passphrase.',
-    footer: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FilledButton.icon(
-          onPressed: _backup && _confirmation.text == 'erase' && !_busy
-              ? _erase
-              : null,
-          style: FilledButton.styleFrom(
-            backgroundColor: SignerColors.destructive,
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: SignerPage(
+      header: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          BackControl(onPressed: _busy ? null : () => Navigator.pop(context)),
+          const SignerChip("Can't be undone", tone: NoticeTone.danger),
+        ],
+      ),
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton(
+            onPressed: _backup && _confirmation.text == 'ERASE' && !_busy
+                ? _erase
+                : null,
+            style: ZignerTheme.dangerButton(context),
+            child: Text(_busy ? 'Waiting for Android…' : 'Erase wallet'),
           ),
-          icon: const Icon(Icons.delete_outline_rounded),
-          label: Text(_busy ? 'Waiting for Android…' : 'Erase signer'),
+          const SizedBox(height: 10),
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: const Text('Keep my wallet'),
+          ),
+        ],
+      ),
+      children: [
+        const Eyebrow('Erase'),
+        const SizedBox(height: 12),
+        Text(
+          'Erase this wallet from this phone?',
+          style: Theme.of(context).textTheme.displaySmall,
         ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('Keep signer'),
+        const SizedBox(height: 18),
+        const SignerCard(
+          padding: EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            children: [
+              InfoRow(
+                icon: Icons.delete_outline,
+                title: 'Your keys are deleted here',
+                detail: 'This phone can no longer sign.',
+              ),
+              Divider(height: 1),
+              InfoRow(
+                icon: Icons.edit_outlined,
+                title: 'Your paper brings it back',
+                detail: 'Your ZEC stays on the network. Restore any time with your words.',
+              ),
+              Divider(height: 1),
+              InfoRow(
+                icon: Icons.error_outline,
+                title: 'No paper, no way back',
+                detail: 'Without your recovery words, you can lose access to your funds.',
+              ),
+            ],
+          ),
         ),
+        const SizedBox(height: 12),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          title: const Text(
+            'I have my recovery words and any extra passphrase written down.',
+          ),
+          value: _backup,
+          onChanged: _busy
+              ? null
+              : (value) => setState(() => _backup = value == true),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _confirmation,
+          enabled: !_busy,
+          autocorrect: false,
+          enableSuggestions: false,
+          textCapitalization: TextCapitalization.characters,
+          onChanged: (_) => setState(() {}),
+          style: const TextStyle(fontFamily: 'GeistMono', letterSpacing: 1.5),
+          decoration: const InputDecoration(labelText: 'Type ERASE to confirm'),
+        ),
+        if (_error case final error?) ...[
+          const SizedBox(height: 12),
+          QuietNotice(error, tone: NoticeTone.danger),
+        ],
       ],
     ),
-    children: [
-      const QuietNotice(
-        'Erasing can’t be undone. Check your paper backup before continuing.',
-        warning: true,
-      ),
-      const SizedBox(height: 24),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: const Text(
-          'I have my recovery words and any extra passphrase backed up.',
-          style: TextStyle(fontSize: 14),
-        ),
-        value: _backup,
-        onChanged: _busy ? null : (v) => setState(() => _backup = v ?? false),
-      ),
-      const SizedBox(height: 20),
-      TextField(
-        controller: _confirmation,
-        enabled: !_busy,
-        autocorrect: false,
-        enableSuggestions: false,
-        onChanged: (_) => setState(() {}),
-        decoration: const InputDecoration(labelText: 'Type erase to confirm'),
-      ),
-      if (_error != null) ...[
-        const SizedBox(height: 16),
-        QuietNotice(_error!, warning: true),
-      ],
-    ],
   );
 }

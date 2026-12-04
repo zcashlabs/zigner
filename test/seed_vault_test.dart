@@ -110,7 +110,7 @@ void main() {
       };
       await tester.pumpWidget(const MaterialApp(home: VaultGate()));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Unlock to open signer'));
+      await tester.tap(find.text('Unlock'));
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
     }
@@ -152,7 +152,7 @@ void main() {
       background(tester);
       resume(tester); // Frames are drawn again only after resuming.
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.text('Unlock'), findsOneWidget);
     });
 
     testWidgets(
@@ -179,7 +179,7 @@ void main() {
         resume(tester);
         await authorizationEnded(opId, false);
         await tester.pumpAndSettle();
-        expect(find.text('Unlock to open signer'), findsOneWidget);
+        expect(find.text('Unlock'), findsOneWidget);
       },
     );
 
@@ -193,7 +193,7 @@ void main() {
         throwsA(isA<VaultInterrupted>()),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.text('Unlock'), findsOneWidget);
     });
   });
 }

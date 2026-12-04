@@ -9,11 +9,12 @@ class VaultStatus {
     this.error,
     this.backupChecked = false,
     this.internetPermission = true,
+    this.version,
   });
   final bool hasSigner;
   final bool ready;
   final String protection;
-  final String? error;
+  final String? error, version;
   final bool backupChecked, internetPermission;
   String get protectionLabel => switch (protection) {
     'strongbox' => 'StrongBox secure element',
@@ -212,6 +213,7 @@ class SeedVault {
       error: data['error'] as String?,
       backupChecked: data['backupChecked'] == true,
       internetPermission: data['internetPermission'] != false,
+      version: data['version'] as String?,
     );
   }
 

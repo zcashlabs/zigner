@@ -62,7 +62,7 @@ void main() {
         expect(find.text('Create a new signer'), findsOneWidget);
         expect(find.text('I have a recovery phrase'), findsOneWidget);
       } else {
-        expect(find.text('Unlock to open signer'), findsOneWidget);
+        expect(find.text('Unlock'), findsOneWidget);
       }
     },
   );

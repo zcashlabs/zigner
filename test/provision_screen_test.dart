@@ -375,19 +375,21 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(home: EraseSignerScreen(onErased: () => completed = true)),
       );
-      final button = find.widgetWithText(FilledButton, 'Erase signer');
+      final button = find.widgetWithText(FilledButton, 'Erase wallet');
       expect(tester.widget<FilledButton>(button).onPressed, isNull);
       await tester.enterText(find.byType(TextField), 'erase');
       expect(tester.widget<FilledButton>(button).onPressed, isNull);
       await tap(
         tester,
-        'I have my recovery words and any extra passphrase backed up.',
+        'I have my recovery words and any extra passphrase written down.',
       );
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      await tester.enterText(find.byType(TextField), 'ERASE');
       cancelAuthentication = true;
-      await tap(tester, 'Erase signer');
+      await tap(tester, 'Erase wallet');
       expect(completed, false);
       cancelAuthentication = false;
-      await tap(tester, 'Erase signer');
+      await tap(tester, 'Erase wallet');
       expect(completed, true);
       expect(
         calls.lastWhere((c) => c.method == 'erase').arguments['confirmation'],
@@ -400,20 +402,20 @@ void main() {
   ) async {
     await tester.pumpWidget(const MaterialApp(home: VaultGate()));
     await tester.pumpAndSettle();
-    expect(find.text('Unlock to open signer'), findsOneWidget);
-    await tap(tester, 'Unlock to open signer');
+    expect(find.text('Unlock'), findsOneWidget);
+    await tap(tester, 'Unlock');
     expect(find.text('Main account'), findsOneWidget);
     expect(calls.any((c) => c.method == 'readSeed'), false);
     background(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Unlock to open signer'), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
   });
   vaultTest(
     'cancelled system authentication after background also locks the app session',
     (tester) async {
       await tester.pumpWidget(const MaterialApp(home: VaultGate()));
       await tester.pumpAndSettle();
-      await tap(tester, 'Unlock to open signer');
+      await tap(tester, 'Unlock');
       authGate = Completer<void>();
       cancelAuthentication = true;
       final cancelled = const SeedVault().unlock().catchError((Object _) {});
@@ -423,7 +425,7 @@ void main() {
       authGate!.complete();
       await cancelled;
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.text('Unlock'), findsOneWidget);
     },
   );
 }

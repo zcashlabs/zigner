@@ -9,9 +9,11 @@ class BackupQuiz extends StatefulWidget {
     super.key,
     required this.questions,
     required this.onComplete,
+    this.showCorrectAnswerFeedback = false,
   });
   final List<BackupQuestion> questions;
   final VoidCallback onComplete;
+  final bool showCorrectAnswerFeedback;
   @override
   State<BackupQuiz> createState() => _BackupQuizState();
 }
@@ -20,6 +22,7 @@ class _BackupQuizState extends State<BackupQuiz> {
   int _question = 0;
   bool _busy = false;
   String? _message, _wrongWord;
+  int? _lastCorrectWord;
   Future<void> _answer(String word) async {
     if (_busy) return;
     setState(() {
@@ -33,7 +36,10 @@ class _BackupQuizState extends State<BackupQuiz> {
       if (result.complete) {
         widget.onComplete();
       } else if (result.correct) {
-        setState(() => _question++);
+        setState(() {
+          _lastCorrectWord = widget.questions[_question].index + 1;
+          _question++;
+        });
       } else {
         setState(() {
           _wrongWord = word;
@@ -109,6 +115,13 @@ class _BackupQuizState extends State<BackupQuiz> {
         if (_message != null) ...[
           const SizedBox(height: 16),
           QuietNotice(_message!, tone: NoticeTone.danger),
+        ] else if (widget.showCorrectAnswerFeedback &&
+            _lastCorrectWord != null) ...[
+          const SizedBox(height: 16),
+          QuietNotice(
+            'Word #$_lastCorrectWord was right.',
+            tone: NoticeTone.success,
+          ),
         ],
       ],
     );

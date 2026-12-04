@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/home_screen.dart';
 import '../screens/provision_screen.dart';
 import '../theme/signer_theme.dart';
+import '../widgets/vault_illustration.dart';
 import 'seed_vault.dart';
 
 class VaultGate extends StatefulWidget {
@@ -139,38 +140,54 @@ class _UnlockScreenState extends State<UnlockScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SignerPage(
-    header: const Row(
-      children: [
-        Expanded(child: ZignerBrand()),
-        SizedBox(width: 12),
-        TestnetBadge(),
-      ],
-    ),
-    title: 'Welcome back.',
-    description: 'Your signer is right here, protected on this phone.',
-    footer: FilledButton.icon(
-      onPressed: _busy ? null : _unlock,
-      icon: const Icon(Icons.fingerprint_rounded),
-      label: Text(_busy ? 'Waiting for Android…' : 'Unlock to open signer'),
-    ),
-    children: [
-      const Padding(
-        padding: EdgeInsets.symmetric(vertical: 56),
-        child: Icon(
-          Icons.fingerprint_rounded,
-          size: 88,
-          color: SignerColors.mint,
+  Widget build(BuildContext context) => Theme(
+    data: ZignerTheme.build(Brightness.dark),
+    child: Builder(
+      builder: (context) => SignerPage(
+        header: const Row(
+          children: [
+            Expanded(child: ZignerBrand()),
+            SizedBox(width: 12),
+            SignerChip('Locked'),
+          ],
         ),
+        footer: FilledButton.icon(
+          onPressed: _busy ? null : _unlock,
+          style: ZignerTheme.goldButton,
+          icon: const Icon(Icons.fingerprint_rounded, size: 20),
+          label: Text(_busy ? 'Waiting for Android…' : 'Unlock'),
+        ),
+        children: [
+          SizedBox(
+            height: (MediaQuery.sizeOf(context).height * .24).clamp(
+              60.0,
+              200.0,
+            ),
+          ),
+          const VaultIllustration(
+            VaultIllustrationKind.lock,
+            width: 260,
+            height: 160,
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Zigner is locked.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.displaySmall,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Your keys are sealed. Unlock with your fingerprint or PIN to continue.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          if (_error case final error?) ...[
+            const SizedBox(height: 16),
+            QuietNotice(error, tone: NoticeTone.danger),
+          ],
+        ],
       ),
-      const QuietNotice(
-        'Use your fingerprint or device screen lock. Zigner asks again before signing or showing account data.',
-      ),
-      if (_error != null) ...[
-        const SizedBox(height: 20),
-        QuietNotice(_error!, warning: true),
-      ],
-    ],
+    ),
   );
 }
 

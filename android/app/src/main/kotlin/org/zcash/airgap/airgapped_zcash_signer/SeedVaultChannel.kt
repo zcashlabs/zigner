@@ -156,11 +156,13 @@ internal class SeedVaultChannel(
                     succeed(op, mapOf("hasSigner" to exists, "ready" to true,
                         "protection" to protection(info),
                         "backupChecked" to metadata.getBoolean("backupChecked", false),
+                        "version" to BuildConfig.VERSION_NAME,
                         "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
                 } catch (e: Exception) {
                     succeed(op, mapOf("hasSigner" to exists, "ready" to false,
                         "protection" to "unavailable", "error" to VaultMessages.safe(e),
                         "backupChecked" to metadata.getBoolean("backupChecked", false),
+                        "version" to BuildConfig.VERSION_NAME,
                         "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
                 }
             }
