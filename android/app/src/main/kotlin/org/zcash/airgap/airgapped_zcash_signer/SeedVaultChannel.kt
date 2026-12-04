@@ -121,6 +121,10 @@ internal class SeedVaultChannel(
                 userCheck(preferences.edit().putString("appearance", mode).commit()) { "Could not save appearance." }
                 succeed(op, null)
             }
+            "finishIntro" -> {
+                userCheck(preferences.edit().putBoolean("introSeen", true).commit()) { "Could not save intro progress." }
+                succeed(op, null)
+            }
             "connections" -> {
                 val airplane = Settings.Global.getInt(
                     activity.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0
@@ -149,6 +153,7 @@ internal class SeedVaultChannel(
             }
             "status" -> {
                 val exists = file.baseFile.exists()
+                val screenLock = activity.getSystemService(KeyguardManager::class.java).isDeviceSecure
                 try {
                     requireDeviceLock()
                     val info = keyInfo(key(create = !exists))
@@ -157,12 +162,16 @@ internal class SeedVaultChannel(
                         "protection" to protection(info),
                         "backupChecked" to metadata.getBoolean("backupChecked", false),
                         "version" to BuildConfig.VERSION_NAME,
+                        "screenLock" to screenLock,
+                        "introSeen" to preferences.getBoolean("introSeen", false),
                         "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
                 } catch (e: Exception) {
                     succeed(op, mapOf("hasSigner" to exists, "ready" to false,
                         "protection" to "unavailable", "error" to VaultMessages.safe(e),
                         "backupChecked" to metadata.getBoolean("backupChecked", false),
                         "version" to BuildConfig.VERSION_NAME,
+                        "screenLock" to screenLock,
+                        "introSeen" to preferences.getBoolean("introSeen", false),
                         "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
                 }
             }

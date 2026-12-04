@@ -43,24 +43,18 @@ void main() {
       }
       await tester.pumpWidget(const SignerApp());
       await tester.pumpAndSettle();
-      expect(find.text('Zigner'), findsOneWidget);
       if (!status.hasSigner) {
-        expect(find.text('Get started'), findsOneWidget);
-        await tester.tap(find.text('Get started'));
-        await tester.pumpAndSettle();
-        expect(find.text(status.protectionLabel), findsOneWidget);
-        expect(
-          find.text(
-            status.internetPermission
-                ? 'Development connection enabled'
-                : 'No app network permission',
-          ),
-          findsOneWidget,
-        );
+        if (!status.introSeen) {
+          expect(find.text('Your Zcash keys, kept offline.'), findsOneWidget);
+          await tester.tap(find.text('Skip intro'));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Is this phone ready to be a vault?'), findsOneWidget);
+        expect(find.text('Screen lock is on'), findsOneWidget);
         await tester.tap(find.text('Continue'));
         await tester.pumpAndSettle();
-        expect(find.text('Create a new signer'), findsOneWidget);
-        expect(find.text('I have a recovery phrase'), findsOneWidget);
+        expect(find.text('Create a new wallet'), findsOneWidget);
+        expect(find.text('I already have recovery words'), findsOneWidget);
       } else {
         expect(find.text('Unlock'), findsOneWidget);
       }

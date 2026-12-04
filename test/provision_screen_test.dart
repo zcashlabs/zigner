@@ -126,13 +126,13 @@ void main() {
   }
 
   Future<void> choose(WidgetTester tester) async {
-    await tap(tester, 'Get started');
+    await tap(tester, 'Skip intro');
     await tap(tester, 'Continue');
   }
 
   Future<void> create(WidgetTester tester) async {
     await choose(tester);
-    await tap(tester, 'Create a new signer');
+    await tap(tester, 'Create a new wallet');
     await tap(tester, "I'm ready — show my words");
   }
 
@@ -149,7 +149,7 @@ void main() {
 
   Future<void> enterImport(WidgetTester tester) async {
     await choose(tester);
-    await tap(tester, 'I have a recovery phrase');
+    await tap(tester, 'I already have recovery words');
     await enterPublicPhrase(tester);
     await tap(tester, 'Continue');
   }
@@ -253,7 +253,7 @@ void main() {
     (tester) async {
       await show(tester);
       await choose(tester);
-      await tap(tester, 'I have a recovery phrase');
+      await tap(tester, 'I already have recovery words');
       final field = tester.widget<TextField>(find.byType(TextField).first);
       expect(field.enableIMEPersonalizedLearning, false);
       expect(field.autocorrect, false);
@@ -302,7 +302,7 @@ void main() {
         error: 'Set a device PIN first.',
       ),
     );
-    expect(find.text('Create a new signer'), findsNothing);
+    expect(find.text('Create a new wallet'), findsNothing);
     expect(find.text('Set a device PIN first.'), findsOneWidget);
   });
   vaultTest('background abandons recovery words and unsaved draft', (
@@ -345,9 +345,9 @@ void main() {
     background(tester);
     importGate!.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Create a new signer'), findsOneWidget);
+    expect(find.text('Create a new wallet'), findsOneWidget);
     expect(completed, false);
-    await tap(tester, 'I have a recovery phrase');
+    await tap(tester, 'I already have recovery words');
     expect(
       tester.widget<TextField>(find.byType(TextField).first).controller!.text,
       isEmpty,

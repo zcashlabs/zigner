@@ -16,6 +16,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
   Future<VaultStatus> _status = const SeedVault().status();
   bool _unlocked = false;
   bool _backgroundDuringAuthentication = false;
+  bool _needsRetryOnResume = false;
   @override
   void initState() {
     super.initState();
@@ -34,6 +35,9 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _needsRetryOnResume) {
+      _refresh();
+    }
     if (state == AppLifecycleState.paused && _unlocked) {
       if (SeedVault.authenticationInProgress) {
         // A system credential Activity may pause Flutter. Keep its route until
@@ -93,6 +97,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
       if (status == null) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
+      _needsRetryOnResume = !status.ready;
       if (status.hasSigner && status.ready) {
         if (!_unlocked) {
           return UnlockScreen(

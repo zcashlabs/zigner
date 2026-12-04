@@ -197,13 +197,12 @@ derivation tests use the public
 
 ## Interface reference
 
-The Flutter interface follows the [shared Quiet Vault design and flow](https://claude.ai/artifact/K6FLFF44bMGzaUTnB2xMXL#page-dcb81aee8d83):
-green-black surfaces, sage actions, Manrope headings, Inter body text, and
-JetBrains Mono for recovery words and request identifiers. Fonts are bundled
-for offline use; their OFL licenses are included in the app’s licenses screen.
+The Flutter interface follows the [Paper Vault and Ink Vault design](https://claude.ai/artifact/CG9VRjVAuPf44qCYXBcjbD#page-dcb81aee8d83).
+Lora, Geist, and Geist Mono are bundled for offline use along with their OFL
+licenses. Appearance defaults to System and can be changed in Settings.
 
-Status labels reflect native capability checks, including the debug build’s
-network permission. No sample amounts, fees, signer fingerprints, or QR payloads
-from the reference are used. The current PCZT review cannot reliably distinguish
-all change or reconstruct the full fee; it labels the visible-output total and
-shows request warnings before signing. The app remains testnet-only.
+Zigner reads Android’s Wi-Fi, mobile data and airplane mode state to show when
+the vault is online. Release builds do not request internet access. Review
+shows verified outputs. Their total can include change and excludes the
+network fee. After restoring recovery words, connect Vizor to check the
+account. The app remains testnet-only.

@@ -10,11 +10,15 @@ class VaultStatus {
     this.backupChecked = false,
     this.internetPermission = true,
     this.version,
+    this.introSeen = false,
+    this.screenLock,
   });
   final bool hasSigner;
   final bool ready;
   final String protection;
   final String? error, version;
+  final bool introSeen;
+  final bool? screenLock;
   final bool backupChecked, internetPermission;
   String get protectionLabel => switch (protection) {
     'strongbox' => 'StrongBox secure element',
@@ -189,6 +193,8 @@ class SeedVault {
   Future<void> setAppearance(String mode) =>
       _invoke<void>('setAppearance', {'mode': mode});
 
+  Future<void> finishIntro() => _invoke<void>('finishIntro');
+
   Future<void> openQuickSettings() => _invoke<void>('openQuickSettings');
 
   Future<({bool airplane, bool online, bool wifi})?> connections() async {
@@ -214,6 +220,8 @@ class SeedVault {
       backupChecked: data['backupChecked'] == true,
       internetPermission: data['internetPermission'] != false,
       version: data['version'] as String?,
+      introSeen: data['introSeen'] == true,
+      screenLock: data['screenLock'] as bool?,
     );
   }
 

@@ -60,9 +60,9 @@ void main() {
       );
     }
 
-    await tap('Get started');
+    if (!before.introSeen) await tap('Skip intro');
     await tap('Continue');
-    await tap('I have a recovery phrase');
+    await tap('I already have recovery words');
     await tap('12 words');
     for (var i = 0; i < 12; i++) {
       final field = find.byKey(ValueKey('restore-word-$i'));
