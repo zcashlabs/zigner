@@ -38,7 +38,7 @@ class _InkDrawing extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
-    if (kind == VaultIllustrationKind.seal && size.width < 100) {
+    if (kind == VaultIllustrationKind.seal) {
       canvas.scale(size.height / 120);
       canvas.translate(size.width * 60 / size.height - 100, 0);
     } else {
@@ -101,20 +101,23 @@ class _InkDrawing extends CustomPainter {
         canvas.drawCircle(const Offset(100, 73), 5, fill);
         canvas.drawLine(const Offset(100, 75), const Offset(100, 85), pen);
       case VaultIllustrationKind.seal:
-        final shape = RRect.fromRectXY(
-          const Rect.fromLTWH(53, 13, 94, 94),
-          47,
-          47,
+        const center = Offset(100, 60);
+        final gold = Paint()..color = SignerColors.gold;
+        canvas.drawCircle(center, 47, Paint()..color = const Color(0xFFFFE2A0));
+        _shade(
+          canvas,
+          RRect.fromRectXY(const Rect.fromLTWH(53, 13, 94, 94), 47, 47),
+          gold,
         );
-        _shade(canvas, shape, Paint()..color = SignerColors.gold);
-        canvas.drawCircle(const Offset(100, 60), 47, pen);
-        canvas.drawCircle(const Offset(100, 60), 36, pen);
+        canvas.drawCircle(center, 47, pen..color = SignerColors.ink);
+        canvas.drawCircle(center, 33, Paint()..color = Colors.white);
+        canvas.drawCircle(center, 33, pen);
         canvas.drawPath(
           Path()
-            ..moveTo(83, 59)
-            ..lineTo(95, 71)
-            ..lineTo(118, 48),
-          pen..strokeWidth = 4,
+            ..moveTo(81, 60)
+            ..lineTo(94, 73)
+            ..lineTo(119, 47),
+          pen..strokeWidth = 6,
         );
     }
     canvas.restore();

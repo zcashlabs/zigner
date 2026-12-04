@@ -3,6 +3,10 @@ package org.zcash.airgap.airgapped_zcash_signer
 import android.app.KeyguardManager
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.telephony.TelephonyManager
 import android.provider.Settings
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
@@ -116,6 +120,32 @@ internal class SeedVaultChannel(
                 userRequire(mode in listOf("light", "dark", "system")) { "Choose a supported appearance." }
                 userCheck(preferences.edit().putString("appearance", mode).commit()) { "Could not save appearance." }
                 succeed(op, null)
+            }
+            "connections" -> {
+                val airplane = Settings.Global.getInt(
+                    activity.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0
+                ) == 1
+                val wifi = activity.applicationContext.getSystemService(WifiManager::class.java)
+                    ?.isWifiEnabled == true
+                val mobileData = !airplane && try {
+                    activity.getSystemService(TelephonyManager::class.java)?.isDataEnabled == true
+                } catch (_: UnsupportedOperationException) {
+                    false
+                } catch (_: IllegalStateException) {
+                    false
+                }
+                val connectivity = activity.getSystemService(ConnectivityManager::class.java)
+                val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                val online = wifi || mobileData ||
+                    network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                succeed(op, mapOf("airplane" to airplane, "online" to online, "wifi" to wifi))
+            }
+            "openQuickSettings" -> main.post {
+                val outcome = try {
+                    activity.startActivity(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+                    Outcome.Success(null)
+                } catch (e: Exception) { failure(e) }
+                gate.complete(op, outcome)
             }
             "status" -> {
                 val exists = file.baseFile.exists()

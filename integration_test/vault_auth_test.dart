@@ -83,13 +83,13 @@ void main() {
     await tester.enterText(find.byType(TextField).at(1), 'TREZOR');
     await tap('Continue with passphrase');
     // Avoid pumpAndSettle here: the app waits on a real system authentication.
-    await tester.tap(find.text('Unlock to protect'));
+    await tester.tap(find.text('Lock with fingerprint or PIN'));
     // ignore: avoid_print
     print(
       'SELF_TEST_SAVE_PROMPT: authenticate on the Pixel to save the isolated public test vector.',
     );
     await until(
-      () => find.text('Your signer\nis ready.').evaluate().isNotEmpty,
+      () => find.text('Show this code to Vizor.').evaluate().isNotEmpty,
       'Saving the signer',
     );
     final saved = await const SeedVault().status();

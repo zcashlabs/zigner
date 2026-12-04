@@ -188,6 +188,18 @@ class SeedVault {
   Future<void> setAppearance(String mode) =>
       _invoke<void>('setAppearance', {'mode': mode});
 
+  Future<void> openQuickSettings() => _invoke<void>('openQuickSettings');
+
+  Future<({bool airplane, bool online, bool wifi})?> connections() async {
+    final data = await _map('connections');
+    if (data == null) return null;
+    return (
+      airplane: data['airplane'] == true,
+      online: data['online'] == true,
+      wifi: data['wifi'] == true,
+    );
+  }
+
   Future<VaultStatus> status() async {
     final data = await _map('status');
     if (data == null) {

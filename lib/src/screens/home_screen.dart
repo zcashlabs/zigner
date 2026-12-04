@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
+import '../widgets/connection_status.dart';
 import 'account_export_screen.dart';
 import 'qr_scanner_screen.dart';
 import 'review_screen.dart';
@@ -70,161 +71,217 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SignerPage(
-    header: Row(
-      children: [
-        const Expanded(child: ZignerBrand()),
-        IconButton(
-          onPressed: _busy ? null : _settings,
-          tooltip: 'Settings',
-          icon: const Icon(Icons.settings_outlined),
-        ),
-      ],
-    ),
-    title: 'All quiet.\nReady when you are.',
-    description:
-        'Check every payment here before your signature leaves this phone.',
-    children: [
-      const Row(
+  Widget build(BuildContext context) => DeviceConnections(
+    builder: (context, airplane, online, wifi) {
+      final offline = airplane == true && online == false;
+      final theme = Theme.of(context);
+      final dark = theme.brightness == Brightness.dark;
+      final status = switch ((airplane, online)) {
+        (_, true) => 'Vault online',
+        (true, false) => 'Offline vault',
+        (false, false) => 'No network connected',
+        _ => 'Network status unavailable',
+      };
+      final indicators = Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 6,
+        runSpacing: 8,
         children: [
-          Icon(Icons.key_outlined, size: 16, color: SignerColors.mint),
-          SizedBox(width: 8),
-          Text('Main account', style: TextStyle(fontSize: 14)),
-          Spacer(),
-          TestnetBadge(),
+          SignerChip(
+            _status.backupChecked ? 'Backup checked' : 'Backup unchecked',
+            tone: _status.backupChecked
+                ? NoticeTone.success
+                : NoticeTone.neutral,
+          ),
+          const SignerChip('Secure chip', tone: NoticeTone.success),
+          if (airplane != null)
+            SignerChip(
+              airplane ? 'Airplane mode' : 'Airplane mode off',
+              tone: offline ? NoticeTone.success : NoticeTone.caution,
+            ),
         ],
-      ),
-      const SizedBox(height: 28),
-      Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: SignerColors.mint.withValues(alpha: .4)),
+      );
+      return SignerPage(
+        header: Row(
+          children: [
+            const Expanded(child: ZignerBrand()),
+            BackControl(
+              icon: Icons.tune_rounded,
+              label: 'Settings',
+              onPressed: _busy ? null : _settings,
+            ),
+          ],
         ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: _busy ? null : _scan,
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        footer: dark && offline
+            ? const QuietNotice(
+                "Test version. Don't use it for real funds.",
+                tone: NoticeTone.caution,
+              )
+            : indicators,
+        children: [
+          if (online == true || airplane == false) ...[
+            QuietNotice(
+              online == true
+                  ? wifi == true
+                        ? 'This phone is online. Wi-Fi is on. Turn on airplane mode and turn off Wi-Fi to keep your vault offline.'
+                        : 'This phone is online. Turn on airplane mode to keep your vault offline.'
+                  : 'Airplane mode is off. Turn it on to keep your vault offline.',
+              tone: NoticeTone.caution,
+            ),
+            const OpenQuickSettings(),
+            const SizedBox(height: 10),
+          ],
+          Card(
+            margin: EdgeInsets.zero,
+            color: dark ? const Color(0xFF252324) : SignerColors.ink,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
               children: [
-                const Icon(
-                  Icons.qr_code_scanner_rounded,
-                  color: SignerColors.mint,
-                  size: 40,
+                const Positioned(
+                  top: -20,
+                  right: -20,
+                  child: CustomPaint(
+                    size: Size.square(140),
+                    painter: _AccountPattern(),
+                  ),
                 ),
-                const SizedBox(height: 28),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _busy ? 'Checking request…' : 'Scan a request',
-                        style: Theme.of(context).textTheme.headlineSmall
-                            ?.copyWith(fontSize: 22),
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        status.toUpperCase(),
+                        style: TextStyle(
+                          fontFamily: 'GeistMono',
+                          letterSpacing: 1.1,
+                          fontSize: 11,
+                          color: online == true
+                              ? const Color(0xFFF2807B)
+                              : SignerColors.gold,
+                        ),
                       ),
-                    ),
-                    const Icon(
-                      Icons.arrow_forward_rounded,
-                      color: SignerColors.mint,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Point this phone at the animated QR in Vizor.',
-                  style: TextStyle(fontSize: 14, height: 1.6),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Main account',
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          color: const Color(0xFFF3F1EC),
+                          fontSize: 28,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Zcash testnet · Account 0',
+                        style: TextStyle(color: Color(0xFFC9C5BB)),
+                      ),
+                      if (dark && offline) ...[
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: indicators,
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-      ),
-      const SizedBox(height: 16),
-      OutlinedButton.icon(
-        onPressed: _busy
-            ? null
-            : () => Navigator.of(context).push<void>(
-                MaterialPageRoute(builder: (_) => const AccountExportScreen()),
+          const SizedBox(height: 16),
+          SignerCard(
+            padding: EdgeInsets.zero,
+            child: InkWell(
+              onTap: _busy ? null : _scan,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: SignerColors.gold,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Icon(
+                              Icons.qr_code_scanner_rounded,
+                              size: 26,
+                              color: SignerColors.ink,
+                            ),
+                          ),
+                        ),
+                        const Icon(Icons.arrow_forward_rounded, size: 22),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      _busy ? 'Checking request…' : 'Sign a payment',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontSize: 24,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      online == true
+                          ? 'Best done with airplane mode on.'
+                          : 'Scan the code Vizor shows you, check it, approve.',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
-        icon: const Icon(Icons.qr_code_2_rounded),
-        label: const Text('Show account QR'),
-      ),
-      const SizedBox(height: 36),
-      const Text(
-        'THIS PHONE',
-        style: TextStyle(
-          fontSize: 11,
-          letterSpacing: 1.4,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      const SizedBox(height: 14),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          _chip(
-            _status.internetPermission
-                ? Icons.developer_mode
-                : Icons.wifi_off_rounded,
-            _status.internetPermission
-                ? 'Dev connection'
-                : 'No network permission',
-            warning: _status.internetPermission,
+            ),
           ),
-          _chip(
-            Icons.memory_rounded,
-            _status.protection == 'strongbox'
-                ? 'StrongBox key'
-                : 'Hardware key',
-          ),
-          _chip(
-            _status.backupChecked
-                ? Icons.check_circle_outline
-                : Icons.edit_note_rounded,
-            _status.backupChecked ? 'Backup checked' : 'Backup not checked',
-            warning: !_status.backupChecked,
+          const SizedBox(height: 16),
+          SignerCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              onTap: _busy
+                  ? null
+                  : () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const AccountExportScreen(),
+                      ),
+                    ),
+              leading: const Icon(Icons.qr_code_2_rounded),
+              title: const Text('Connect Vizor'),
+              subtitle: const Text('Show your account code'),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+            ),
           ),
         ],
-      ),
-      const SizedBox(height: 24),
-      const QuietNotice(
-        'Early testnet prototype. Don’t use it for real funds.',
-        warning: true,
-      ),
-    ],
-  );
-  Widget _chip(IconData icon, String label, {bool warning = false}) =>
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: warning
-              ? Theme.of(context).colorScheme.surfaceContainerHighest
-              : Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(99),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 16,
-              color: warning ? SignerColors.gold : SignerColors.mint,
-            ),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: warning
-                    ? SignerColors.gold
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
       );
+    },
+  );
+}
+
+class _AccountPattern extends CustomPainter {
+  const _AccountPattern();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final clip = Path()..addOval(Offset.zero & size);
+    canvas.save();
+    canvas.clipPath(clip);
+    final dot = Paint()..color = SignerColors.gold.withValues(alpha: .35);
+    for (var x = 0.0; x < size.width; x += 6) {
+      for (var y = 0.0; y < size.height; y += 6) {
+        canvas.drawRect(Rect.fromLTWH(x, y, 2, 2), dot);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_AccountPattern oldDelegate) => false;
 }
 
 class RequestRejectedScreen extends StatelessWidget {

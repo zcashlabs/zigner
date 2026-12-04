@@ -5,60 +5,106 @@ import '../theme/signer_theme.dart';
 import '../widgets/animated_ur_qr.dart';
 
 class AccountExportScreen extends StatefulWidget {
-  const AccountExportScreen({super.key});
+  const AccountExportScreen({super.key, this.onDone});
+
+  final VoidCallback? onDone;
+
   @override
   State<AccountExportScreen> createState() => _AccountExportScreenState();
 }
 
 class _AccountExportScreenState extends State<AccountExportScreen> {
-  late Future<List<String>> _parts = _load();
+  Future<List<String>>? _parts;
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.onDone == null) _parts = _load();
+  }
+
   Future<List<String>> _load() async {
     final parts = await const SeedVault().exportAccount();
-    return mounted ? parts : const [];
+    if (mounted) setState(() => _shown = parts.isNotEmpty);
+    return parts;
   }
 
   @override
-  Widget build(BuildContext context) => SignerPage(
-    onBack: () => Navigator.pop(context),
-    title: 'Let Vizor scan\nthis code.',
-    description: 'On your computer, add an air-gapped signer in Vizor and scan the animated QR.',
-    footer: FilledButton(
-      onPressed: () => Navigator.pop(context),
-      child: const Text('Vizor has it, done'),
-    ),
-    children: [
-      FutureBuilder<List<String>>(
-        future: _parts,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
+  Widget build(BuildContext context) {
+    final done = widget.onDone ?? () => Navigator.pop(context);
+    return SignerPage(
+      header: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          BackControl(onPressed: done),
+          const SignerChip('Wallet ready', tone: NoticeTone.success),
+        ],
+      ),
+      footer: FilledButton(
+        onPressed: done,
+        child: Text(_shown ? 'Vizor has it — done' : 'I’ll do this later'),
+      ),
+      children: [
+        const Eyebrow('Last step · Connect'),
+        const SizedBox(height: 8),
+        Text(
+          'Show this code to Vizor.',
+          style: Theme.of(context).textTheme.displaySmall,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'In Vizor on your computer, choose Add account → Air-gapped signer and point its camera here.',
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+        const SizedBox(height: 20),
+        FutureBuilder<List<String>>(
+          future: _parts,
+          builder: (context, snapshot) {
+            if (snapshot.hasData) {
+              return Center(
+                child: AnimatedUrQr(
+                  parts: snapshot.data!,
+                  size: 228,
+                  caption: 'Moving code · keep it in view',
+                ),
+              );
+            }
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Padding(
+                padding: EdgeInsets.all(48),
+                child: Center(child: CircularProgressIndicator()),
+              );
+            }
             return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                QuietNotice(vaultErrorMessage(snapshot.error!), warning: true),
-                const SizedBox(height: 16),
+                if (snapshot.hasError) ...[
+                  QuietNotice(
+                    vaultErrorMessage(snapshot.error!),
+                    tone: NoticeTone.danger,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 OutlinedButton(
-                  onPressed: () => setState(() => _parts = _load()),
-                  child: const Text('Try again'),
+                  onPressed: () {
+                    final parts = _load();
+                    setState(() {
+                      _parts = parts;
+                    });
+                  },
+                  child: Text(
+                    snapshot.hasError ? 'Try again' : 'Show account code',
+                  ),
                 ),
               ],
             );
-          }
-          if (!snapshot.hasData) {
-            return const Padding(
-              padding: EdgeInsets.all(48),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          return Center(child: AnimatedUrQr(parts: snapshot.data!));
-        },
-      ),
-      const SizedBox(height: 28),
-      const SignerCard(
-        child: InfoRow(
-          icon: Icons.visibility_outlined,
-          title: 'Viewing access only',
-          detail: 'This QR lets Vizor view your account. It doesn’t contain your recovery phrase or spending keys. Share it only with a wallet you trust.',
+          },
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 20),
+        const QuietNotice(
+          "This lets Vizor see your balance and prepare payments. It can't spend — only this phone can.",
+        ),
+      ],
+    );
+  }
 }

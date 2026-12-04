@@ -133,7 +133,7 @@ void main() {
   Future<void> create(WidgetTester tester) async {
     await choose(tester);
     await tap(tester, 'Create a new signer');
-    await tap(tester, 'I’m ready, show my words');
+    await tap(tester, "I'm ready — show my words");
   }
 
   Future<void> enterImport(WidgetTester tester) async {
@@ -182,15 +182,14 @@ void main() {
       expect(
         tester
             .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Check my backup'),
+              find.widgetWithText(FilledButton, "I've written them all down"),
             )
             .onPressed,
         isNull,
       );
-      await tap(tester, 'Reveal recovery words');
+      await tap(tester, 'Show my words');
       expect(find.text('word1'), findsOneWidget);
-      await tap(tester, 'I wrote down all 24 words in order.');
-      await tap(tester, 'Check my backup');
+      await tap(tester, "I've written them down");
       await tap(tester, 'wrong');
       expect(verified, 0);
       expect(calls.any((c) => c.method == 'save'), false);
@@ -199,7 +198,7 @@ void main() {
       }
       expect(calls.any((c) => c.method == 'save'), false);
       await tap(tester, 'Continue');
-      await tap(tester, 'Unlock to protect');
+      await tap(tester, 'Lock with fingerprint or PIN');
       expect(calls.where((c) => c.method == 'save'), hasLength(1));
       expect(completed, false); // Ready screen precedes home.
       await tap(tester, 'I’ll do this later');
@@ -211,9 +210,8 @@ void main() {
     (tester) async {
       await show(tester);
       await create(tester);
-      await tap(tester, 'Reveal recovery words');
-      await tap(tester, 'I wrote down all 24 words in order.');
-      await tap(tester, 'Check my backup');
+      await tap(tester, 'Show my words');
+      await tap(tester, "I've written them down");
       await tap(tester, 'Skip backup check · debug only');
       expect(
         calls.where((c) => c.method == 'skipBackupCheckForDebug'),
@@ -221,10 +219,10 @@ void main() {
       );
       expect(calls.any((c) => c.method == 'checkBackupWord'), false);
       expect(calls.any((c) => c.method == 'save'), false);
-      expect(find.text('Your backup\nlooks right.'), findsNothing);
-      await tap(tester, 'Unlock to protect');
+      expect(find.text('Your backup is good.'), findsNothing);
+      await tap(tester, 'Lock with fingerprint or PIN');
       expect(calls.where((c) => c.method == 'save'), hasLength(1));
-      expect(find.text('Your signer\nis ready.'), findsOneWidget);
+      expect(find.text('Show this code to Vizor.'), findsOneWidget);
     },
   );
 
@@ -237,7 +235,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 700);
     await tester.pumpAndSettle();
     await create(tester);
-    expect(find.text('Reveal recovery words'), findsOneWidget);
+    expect(find.text('Show my words'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -279,8 +277,8 @@ void main() {
       );
       expect(field.controller!.text, isEmpty);
       expect(find.byType(TextField), findsNothing);
-      await tap(tester, 'Unlock to protect');
-      expect(find.text('Your signer\nis ready.'), findsOneWidget);
+      await tap(tester, 'Lock with fingerprint or PIN');
+      expect(find.text('Show this code to Vizor.'), findsOneWidget);
     },
   );
   vaultTest(
@@ -304,7 +302,7 @@ void main() {
   ) async {
     await show(tester);
     await create(tester);
-    await tap(tester, 'Reveal recovery words');
+    await tap(tester, 'Show my words');
     background(tester);
     await tester.pumpAndSettle();
     expect(find.text('word1'), findsNothing);
@@ -318,11 +316,11 @@ void main() {
     await enterImport(tester);
     await tap(tester, 'Continue without passphrase');
     cancelAuthentication = true;
-    await tap(tester, 'Unlock to protect');
+    await tap(tester, 'Lock with fingerprint or PIN');
     expect(find.text('Authentication cancelled.'), findsOneWidget);
     expect(completed, false);
     cancelAuthentication = false;
-    await tap(tester, 'Unlock to protect');
+    await tap(tester, 'Lock with fingerprint or PIN');
     await tap(tester, 'I’ll do this later');
     expect(completed, true);
   });
@@ -395,7 +393,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Unlock to open signer'), findsOneWidget);
     await tap(tester, 'Unlock to open signer');
-    expect(find.text('All quiet.\nReady when you are.'), findsOneWidget);
+    expect(find.text('Main account'), findsOneWidget);
     expect(calls.any((c) => c.method == 'readSeed'), false);
     background(tester);
     await tester.pumpAndSettle();

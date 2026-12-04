@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
+import '../widgets/vault_illustration.dart';
+import '../widgets/word_grid.dart';
 import 'account_export_screen.dart';
 
 enum _SetupStep {
@@ -48,7 +50,6 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   Future<void>? _inspectionPending;
   Timer? _debounce;
   bool _busy = false,
-      _written = false,
       _revealed = false,
       _usePassphrase = false,
       _verified = false;
@@ -89,7 +90,6 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         _inspection = null;
         _step = _SetupStep.choose;
         _error = null;
-        _written = false;
         _revealed = false;
         _verified = false;
         _usePassphrase = false;
@@ -316,6 +316,9 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         ],
       );
     }
+    if (_step == _SetupStep.ready) {
+      return AccountExportScreen(onDone: widget.onProvisioned);
+    }
     final progress = switch (_step) {
       _SetupStep.tips => 1,
       _SetupStep.words => 2,
@@ -323,6 +326,14 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _SetupStep.protect => 4,
       _ => null,
     };
+    final stepLabel = switch (_step) {
+      _SetupStep.tips => 'Step 1 of 4 · Get ready',
+      _SetupStep.words => 'Step 2 of 4 · Write',
+      _SetupStep.verify when !_verified => 'Step 3 of 4 · Check',
+      _SetupStep.protect => 'Step 4 of 4 · Protect',
+      _ => null,
+    };
+    final backupGood = _step == _SetupStep.verify && _verified;
     final (title, description) = switch (_step) {
       _SetupStep.welcome => (
         'Sign Zcash,\ncalmly and offline.',
@@ -337,18 +348,18 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         'A new signer or a recovery phrase you already have. Both stay on this phone.',
       ),
       _SetupStep.tips => (
-        'Grab a pen\nand paper.',
-        'You’ll write down 24 words. They’re your way back in if this phone is lost or reset.',
+        'Grab a pen and paper.',
+        "Next you'll see 24 words. Writing them down is the only way to get your wallet back if this phone is lost.",
       ),
       _SetupStep.words => (
-        'Write down these\n24 words.',
-        'Keep the numbers and words in order. Take your time; there’s no rush.',
+        'Write down your 24 words.',
+        "In order, one by one. Take your time — there's no rush.",
       ),
       _SetupStep.verify => (
-        _verified ? 'Your backup\nlooks right.' : 'Check your\npaper backup.',
+        _verified ? 'Your backup is good.' : "Let's check your paper.",
         _verified
-            ? 'All three words match. Now let’s protect your signer on this phone.'
-            : 'Find each word on your paper, then choose it below.',
+            ? 'Keep the paper somewhere safe and dry — like where you keep your passport. A second copy in another place is even better.'
+            : 'Look at your paper and pick the right word. Three quick questions.',
       ),
       _SetupStep.import => (
         'Bring your\nrecovery phrase.',
@@ -359,8 +370,8 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         'This is an optional BIP-39 passphrase. It’s separate from your phone’s screen lock.',
       ),
       _SetupStep.protect => (
-        'Lock your signer\nto this phone.',
-        'Android will ask you to unlock before encrypting your signer. Your recovery words aren’t saved as a text file.',
+        'Lock your wallet to this phone.',
+        'Android will ask for your fingerprint or PIN to protect this wallet.',
       ),
       _SetupStep.ready => (
         'Your signer\nis ready.',
@@ -383,10 +394,46 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             ? _brand()
             : null,
         onBack: _back,
-        title: title,
-        description: description,
+        title: stepLabel == null && !backupGood ? title : null,
+        description: stepLabel == null && !backupGood ? description : null,
         footer: _actions(_footer()),
-        children: _contents(),
+        children: [
+          if (_step == _SetupStep.protect)
+            const VaultIllustration(
+              VaultIllustrationKind.lock,
+              width: 140,
+              height: 100,
+            ),
+          if (backupGood) ...[
+            SizedBox(
+              height: (MediaQuery.sizeOf(context).height * .27).clamp(
+                80.0,
+                230.0,
+              ),
+            ),
+            const VaultIllustration(VaultIllustrationKind.seal, height: 160),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.displaySmall,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+          ],
+          if (stepLabel case final label?) ...[
+            Eyebrow(label),
+            const SizedBox(height: 8),
+            Text(title, style: Theme.of(context).textTheme.displaySmall),
+            const SizedBox(height: 12),
+            Text(description, style: Theme.of(context).textTheme.bodyLarge),
+            const SizedBox(height: 20),
+          ],
+          ..._contents(),
+        ],
       ),
     );
   }
@@ -486,119 +533,93 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       ),
     ],
     _SetupStep.tips => [
-      const InfoRow(
-        icon: Icons.edit_outlined,
-        title: 'Write them down by hand',
-        detail: 'Use paper. Keep every word in its numbered position.',
-      ),
-      const InfoRow(
-        icon: Icons.no_photography_outlined,
-        title: 'Skip photos and screenshots',
-        detail: 'Photos can end up in cloud backups without you noticing.',
-      ),
-      const InfoRow(
-        icon: Icons.visibility_off_outlined,
-        title: 'Find a private spot',
-        detail: 'Make sure no one can see your screen or your paper.',
+      const SignerCard(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          children: [
+            InfoRow(
+              icon: Icons.edit_outlined,
+              title: 'Write them by hand',
+              detail: 'Keep each word next to its number.',
+            ),
+            Divider(height: 1),
+            InfoRow(
+              icon: Icons.no_photography_outlined,
+              title: 'No photos or screenshots',
+              detail: 'Zigner blocks screenshots. Photos can end up in cloud backups.',
+            ),
+            Divider(height: 1),
+            InfoRow(
+              icon: Icons.visibility_off_outlined,
+              title: 'Find a private spot',
+              detail: 'Make sure no one can see your screen.',
+            ),
+          ],
+        ),
       ),
       const SizedBox(height: 16),
-      _passphraseFields(creating: true),
+      SignerCard(
+        padding: EdgeInsets.zero,
+        child: ExpansionTile(
+          title: const Text('Advanced: extra passphrase'),
+          subtitle: const Text('Optional. Most people should skip this.'),
+          childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
+          onExpansionChanged: (expanded) {
+            if (!expanded && _usePassphrase) {
+              setState(() {
+                _usePassphrase = false;
+                _passphrase.clear();
+                _passphraseConfirmation.clear();
+              });
+            }
+          },
+          children: [_passphraseFields(creating: true)],
+        ),
+      ),
     ],
     _SetupStep.words => [
-      if (!_revealed)
+      if (_revealed)
+        WordGrid(words: _draft!.words)
+      else
         SignerCard(
-          child: Column(
-            children: [
-              const Icon(
-                Icons.visibility_off_outlined,
-                size: 40,
-                color: SignerColors.mint,
+          padding: EdgeInsets.zero,
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: MediaQuery.sizeOf(context).height >= 800 ? 420 : 250,
               ),
-              const SizedBox(height: 16),
-              const Text('Make sure you’re somewhere private.'),
-              const SizedBox(height: 20),
-              OutlinedButton.icon(
-                onPressed: () => setState(() => _revealed = true),
-                icon: const Icon(Icons.visibility_outlined),
-                label: const Text('Reveal recovery words'),
-              ),
-            ],
-          ),
-        )
-      else ...[
-        SignerCard(
-          padding: const EdgeInsets.all(16),
-          child: LayoutBuilder(
-            builder: (context, constraints) => Wrap(
-              spacing: 12,
-              runSpacing: 16,
-              children: [
-                for (var i = 0; i < _draft!.words.length; i++)
-                  SizedBox(
-                    width: (constraints.maxWidth - 12) / 2,
-                    child: Row(
+              child: Center(
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  padding: const EdgeInsets.all(16),
+                  child: SignerCard(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        SizedBox(
-                          width: 28,
-                          child: Text(
-                            '${i + 1}'.padLeft(2, '0'),
-                            style: const TextStyle(fontSize: 11),
-                          ),
+                        FilledButton.icon(
+                          onPressed: () => setState(() => _revealed = true),
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          label: const Text('Show my words'),
                         ),
-                        Expanded(
-                          child: Text(
-                            _draft!.words[i],
-                            style: const TextStyle(
-                              fontFamily: 'GeistMono',
-                              fontSize: 14,
-                            ),
-                          ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'They hide again when you leave this screen.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
                   ),
-              ],
+                ),
+              ),
             ),
           ),
         ),
-        TextButton.icon(
-          onPressed: () => setState(() => _revealed = false),
-          icon: const Icon(Icons.visibility_off_outlined, size: 18),
-          label: const Text('Hide words'),
-        ),
-      ],
-      const SizedBox(height: 16),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: const Text(
-          'I wrote down all 24 words in order.',
-          style: TextStyle(fontSize: 14),
-        ),
-        value: _written,
-        onChanged: _revealed
-            ? (v) => setState(() => _written = v ?? false)
-            : null,
-      ),
-      const QuietNotice(
-        'Leaving the app discards this unsaved setup. Your recovery words are never backed up to the cloud.',
-      ),
     ],
     _SetupStep.verify =>
       _verified
-          ? [
-              const Padding(
-                padding: EdgeInsets.all(32),
-                child: Icon(
-                  Icons.check_circle_outline_rounded,
-                  color: SignerColors.mint,
-                  size: 72,
-                ),
-              ),
-              const QuietNotice(
-                'Keep your paper somewhere safe. You’ll need it to recover your signer on another device.',
-              ),
-            ]
+          ? const []
           : [
               BackupQuiz(
                 questions: _draft!.questions,
@@ -628,10 +649,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
               ActionChip(
                 label: Text(
                   word,
-                  style: const TextStyle(
-                    fontFamily: 'GeistMono',
-                    fontSize: 12,
-                  ),
+                  style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
                 ),
                 onPressed: () {
                   final value = _phrase.text.replaceFirst(
@@ -660,49 +678,29 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _passphraseFields(creating: false),
     ],
     _SetupStep.protect => [
-      const Padding(
-        padding: EdgeInsets.all(20),
-        child: Icon(Icons.memory_rounded, color: SignerColors.mint, size: 72),
-      ),
       SignerCard(
         child: Column(
           children: [
             InfoRow(
               icon: Icons.security_outlined,
-              title: widget.status.protectionLabel,
-              detail: 'Protects the encryption key. Recovery and signing material briefly enters app memory when needed.',
+              title: 'Protected by the secure chip',
+              detail: widget.status.protectionLabel,
             ),
             const InfoRow(
               icon: Icons.lock_outline,
-              title: 'Encrypted on this device',
-              detail: 'AES-256-GCM storage, with fresh Android authentication for each unlock.',
+              title: 'Encrypted on this phone',
+              detail: 'Fresh unlock needed every time you sign.',
             ),
             const InfoRow(
               icon: Icons.cloud_off_outlined,
-              title: 'No cloud backup',
-              detail: 'Your paper is your recovery backup. Zigner excludes the vault from Android backups.',
+              title: 'Never backed up online',
+              detail: 'Keep your paper recovery backup.',
             ),
           ],
         ),
       ),
     ],
-    _SetupStep.ready => [
-      const Padding(
-        padding: EdgeInsets.all(24),
-        child: Icon(
-          Icons.check_circle_outline_rounded,
-          size: 80,
-          color: SignerColors.mint,
-        ),
-      ),
-      SignerCard(
-        child: InfoRow(
-          icon: Icons.key_outlined,
-          title: 'Main account',
-          detail: 'Zcash Testnet · ${widget.status.protectionLabel}',
-        ),
-      ),
-    ],
+    _SetupStep.ready => const [],
   };
   List<Widget> _footer() => switch (_step) {
     _SetupStep.welcome => [
@@ -714,19 +712,32 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     ],
     _SetupStep.safety => [_primary('Continue', () => _go(_SetupStep.choose))],
     _SetupStep.choose => [],
-    _SetupStep.tips => [_primary('I’m ready, show my words', _generate)],
+    _SetupStep.tips => [_primary("I'm ready — show my words", _generate)],
     _SetupStep.words => [
-      _primary(
-        'Check my backup',
-        _written
-            ? () {
-                setState(() {
+      if (_revealed)
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => setState(() => _revealed = false),
+                child: const Text('Hide'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: _primary(
+                "I've written them down",
+                () => setState(() {
                   _revealed = false;
                   _step = _SetupStep.verify;
-                });
-              }
-            : null,
-      ),
+                }),
+              ),
+            ),
+          ],
+        )
+      else
+        _primary("I've written them all down", null),
     ],
     _SetupStep.verify =>
       _verified
@@ -752,7 +763,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                 ),
               TextButton(
                 onPressed: _busy ? null : _back,
-                child: const Text('See my words again'),
+                child: const Text('I need to see my words again'),
               ),
             ],
     _SetupStep.import => [
@@ -770,21 +781,13 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       ),
     ],
     _SetupStep.protect => [
-      _primary('Unlock to protect', _save, icon: Icons.fingerprint_rounded),
-    ],
-    _SetupStep.ready => [
-      _primary('Connect to Vizor', () async {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => const AccountExportScreen()),
-        );
-        if (mounted) widget.onProvisioned();
-      }, icon: Icons.qr_code_2_rounded),
-      const SizedBox(height: 8),
-      TextButton(
-        onPressed: widget.onProvisioned,
-        child: const Text('I’ll do this later'),
+      _primary(
+        'Lock with fingerprint or PIN',
+        _save,
+        icon: Icons.fingerprint_rounded,
       ),
     ],
+    _SetupStep.ready => const [],
   };
   Widget _diagram(IconData icon, String text) => Column(
     children: [
@@ -797,10 +800,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         child: Icon(icon, size: 32, color: SignerColors.mint),
       ),
       const SizedBox(height: 12),
-      Text(
-        text,
-        style: const TextStyle(fontSize: 13),
-      ),
+      Text(text, style: const TextStyle(fontSize: 13)),
     ],
   );
   Widget _choice(
@@ -923,11 +923,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     keyboardType: TextInputType.visiblePassword,
     textCapitalization: TextCapitalization.none,
     maxLength: multiline ? 1024 : 256,
-    style: const TextStyle(
-      fontFamily: 'GeistMono',
-      fontSize: 14,
-      height: 1.8,
-    ),
+    style: const TextStyle(fontFamily: 'GeistMono', fontSize: 14, height: 1.8),
     inputFormatters: multiline
         ? null
         : [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
