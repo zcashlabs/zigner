@@ -92,7 +92,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       const SizedBox(height: 28),
       Material(
-        color: SignerColors.mintSoft,
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(24),
           side: BorderSide(color: SignerColors.mint.withValues(alpha: .4)),
@@ -195,7 +195,7 @@ class _HomeScreenState extends State<HomeScreen> {
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: warning ? SignerColors.goldSoft : SignerColors.surface,
+          color: warning ? Theme.of(context).colorScheme.surfaceContainerHighest : Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(99),
         ),
         child: Row(
@@ -211,7 +211,7 @@ class _HomeScreenState extends State<HomeScreen> {
               label,
               style: TextStyle(
                 fontSize: 11,
-                color: warning ? SignerColors.gold : SignerColors.textMuted,
+                color: warning ? SignerColors.gold : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ],

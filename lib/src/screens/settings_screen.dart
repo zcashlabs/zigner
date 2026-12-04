@@ -54,6 +54,31 @@ class SettingsScreen extends StatelessWidget {
         'Close this signer session',
         onLock,
       ),
+      const Divider(height: 32),
+      if (SignerAppearance.maybeOf(context) case final appearance?) ...[
+        Text('Appearance', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        SegmentedButton<ThemeMode>(
+          segments: const [
+            ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+            ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+            ButtonSegment(value: ThemeMode.system, label: Text('System')),
+          ],
+          selected: {appearance.mode},
+          onSelectionChanged: (selection) async {
+            try {
+              await appearance.onChanged(selection.single);
+            } catch (error) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(vaultErrorMessage(error))),
+                );
+              }
+            }
+          },
+        ),
+        const SizedBox(height: 20),
+      ],
       const SizedBox(height: 24),
       OutlinedButton.icon(
         onPressed: () => Navigator.push<void>(
@@ -81,7 +106,7 @@ class SettingsScreen extends StatelessWidget {
     leading: Icon(icon, color: SignerColors.mint),
     title: Text(
       title,
-      style: const TextStyle(fontSize: 15, color: SignerColors.text),
+      style: const TextStyle(fontSize: 15),
     ),
     subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
     trailing: const Icon(Icons.chevron_right_rounded, size: 20),

@@ -62,10 +62,10 @@ class _BackupQuizState extends State<BackupQuiz> {
                     size: 16,
                     color: i <= _question
                         ? SignerColors.mint
-                        : SignerColors.textMuted,
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                   label: Text('${i + 1}'),
-                  backgroundColor: SignerColors.surface,
+                  backgroundColor: Theme.of(context).colorScheme.surface,
                 ),
               ),
           ],
@@ -97,7 +97,7 @@ class _BackupQuizState extends State<BackupQuiz> {
                           child: Text(
                             word,
                             style: const TextStyle(
-                              fontFamily: 'JetBrainsMono',
+                              fontFamily: 'GeistMono',
                               fontSize: 14,
                             ),
                           ),

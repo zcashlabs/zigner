@@ -59,16 +59,16 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/fonts/manrope-OFL.txt
-    - assets/fonts/inter-OFL.txt
-    - assets/fonts/jetbrainsmono-OFL.txt
+    - assets/fonts/lora-OFL.txt
+    - assets/fonts/geist-OFL.txt
+    - assets/fonts/geistmono-OFL.txt
   fonts:
-    - family: Manrope
+    - family: Lora
       fonts:
-        - asset: assets/fonts/Manrope.ttf
-    - family: Inter
+        - asset: assets/fonts/Lora.ttf
+    - family: Geist
       fonts:
-        - asset: assets/fonts/Inter.ttf
-    - family: JetBrainsMono
+        - asset: assets/fonts/Geist.ttf
+    - family: GeistMono
       fonts:
-        - asset: assets/fonts/JetBrainsMono.ttf
+        - asset: assets/fonts/GeistMono.ttf

@@ -549,8 +549,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                           child: Text(
                             _draft!.words[i],
                             style: const TextStyle(
-                              fontFamily: 'JetBrainsMono',
-                              color: SignerColors.text,
+                              fontFamily: 'GeistMono',
                               fontSize: 14,
                             ),
                           ),
@@ -617,7 +616,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
           fontSize: 12,
           color: _inspection?.valid == true
               ? SignerColors.mint
-              : SignerColors.textMuted,
+              : Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
       if (_inspection?.suggestions.isNotEmpty == true) ...[
@@ -630,7 +629,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                 label: Text(
                   word,
                   style: const TextStyle(
-                    fontFamily: 'JetBrainsMono',
+                    fontFamily: 'GeistMono',
                     fontSize: 12,
                   ),
                 ),
@@ -792,7 +791,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       Container(
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: SignerColors.surfaceRaised,
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(18),
         ),
         child: Icon(icon, size: 32, color: SignerColors.mint),
@@ -800,7 +799,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       const SizedBox(height: 12),
       Text(
         text,
-        style: const TextStyle(fontSize: 13, color: SignerColors.text),
+        style: const TextStyle(fontSize: 13),
       ),
     ],
   );
@@ -811,13 +810,13 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     VoidCallback action, {
     bool recommended = false,
   }) => Material(
-    color: SignerColors.surface,
+    color: Theme.of(context).colorScheme.surface,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(22),
       side: BorderSide(
         color: recommended
             ? SignerColors.mint.withValues(alpha: .5)
-            : SignerColors.border,
+            : Theme.of(context).colorScheme.outline,
       ),
     ),
     clipBehavior: Clip.antiAlias,
@@ -925,7 +924,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     textCapitalization: TextCapitalization.none,
     maxLength: multiline ? 1024 : 256,
     style: const TextStyle(
-      fontFamily: 'JetBrainsMono',
+      fontFamily: 'GeistMono',
       fontSize: 14,
       height: 1.8,
     ),

@@ -208,9 +208,9 @@ class _PrivacyShieldState extends State<PrivacyShield>
     children: [
       Offstage(offstage: _hidden, child: widget.child),
       if (_hidden)
-        const ColoredBox(
-          color: SignerColors.background,
-          child: Center(child: Icon(Icons.lock_outline, size: 40)),
+        ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: const Center(child: Icon(Icons.lock_outline, size: 40)),
         ),
     ],
   );

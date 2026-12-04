@@ -183,6 +183,11 @@ class SeedVault {
     () => channel.invokeMapMethod<String, dynamic>(method, arguments),
   );
 
+  Future<String> appearance() async =>
+      await _invoke<String>('appearance') ?? 'system';
+  Future<void> setAppearance(String mode) =>
+      _invoke<void>('setAppearance', {'mode': mode});
+
   Future<VaultStatus> status() async {
     final data = await _map('status');
     if (data == null) {

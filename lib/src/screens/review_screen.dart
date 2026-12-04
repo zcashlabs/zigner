@@ -111,14 +111,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
     children: [
       Text(
         label,
-        style: const TextStyle(fontSize: 12, color: SignerColors.textMuted),
+        style: const TextStyle(fontSize: 12),
       ),
       const SizedBox(height: 8),
       SelectableText(
         value,
         style: TextStyle(
-          color: SignerColors.text,
-          fontFamily: mono ? 'JetBrainsMono' : 'Inter',
+          color: Theme.of(context).colorScheme.onSurface,
+          fontFamily: mono ? 'GeistMono' : 'Geist',
           fontSize: 14,
           height: 1.6,
         ),
@@ -218,7 +218,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
               Text(
                 'Request ${widget.review.requestIdHex}',
                 style: const TextStyle(
-                  fontFamily: 'JetBrainsMono',
+                  fontFamily: 'GeistMono',
                   fontSize: 12,
                   height: 1.6,
                 ),

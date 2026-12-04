@@ -54,6 +54,7 @@ internal class SeedVaultChannel(
     private var practicing = false
     private var generated = false
     private val metadata = activity.getSharedPreferences("zigner-vault-metadata", android.content.Context.MODE_PRIVATE)
+    private val preferences = activity.getSharedPreferences("zigner-display", android.content.Context.MODE_PRIVATE)
     @Volatile private var nativeReady = false
     @Volatile private var backgrounded = false
     private val gate = OperationGate(
@@ -108,6 +109,13 @@ internal class SeedVaultChannel(
                     "Vault authentication tests require the isolated debug application."
                 }
                 succeed(op, activity.packageName)
+            }
+            "appearance" -> succeed(op, preferences.getString("appearance", "system"))
+            "setAppearance" -> {
+                val mode = call.argument<String>("mode")
+                userRequire(mode in listOf("light", "dark", "system")) { "Choose a supported appearance." }
+                userCheck(preferences.edit().putString("appearance", mode).commit()) { "Could not save appearance." }
+                succeed(op, null)
             }
             "status" -> {
                 val exists = file.baseFile.exists()

@@ -80,7 +80,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         minHeight: 4,
         borderRadius: BorderRadius.circular(4),
         color: SignerColors.mint,
-        backgroundColor: SignerColors.border,
+        backgroundColor: Theme.of(context).colorScheme.outline,
       ),
       const SizedBox(height: 12),
       Text(
