@@ -10,18 +10,19 @@ class QrCamera extends StatefulWidget {
 
   final ValueChanged<String> onCode;
 
+  static const permissionChannel = MethodChannel('org.zcash.zigner/camera_permission');
+  static const viewType = 'org.zcash.zigner/qr_camera';
+
   @override
   State<QrCamera> createState() => _QrCameraState();
 }
 
 enum _Access { checking, granted, denied, blocked, failed }
 
-class _QrCameraState extends State<QrCamera> with WidgetsBindingObserver {
-  static const _permission = MethodChannel('org.zcash.zigner/camera_permission');
-  static const _viewType = 'org.zcash.zigner/qr_camera';
-
+class _QrCameraState extends State<QrCamera> {
   _Access _access = _Access.checking;
   String? _failure;
+  String? _issue;
   MethodChannel? _camera;
   bool _hasTorch = false;
   bool _torchOn = false;
@@ -30,35 +31,19 @@ class _QrCameraState extends State<QrCamera> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _request();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _camera?.setMethodCallHandler(null);
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Returning from Android Settings may have granted the permission.
-    if (state == AppLifecycleState.resumed &&
-        (_access == _Access.denied || _access == _Access.blocked)) {
-      _checkStatus();
-    }
-  }
-
-  Future<void> _checkStatus() async {
-    final status = await _permission.invokeMethod<String>('status');
-    if (mounted && status == 'granted') setState(() => _access = _Access.granted);
   }
 
   Future<void> _request() async {
     String? status;
     try {
-      status = await _permission.invokeMethod<String>('request');
+      status = await QrCamera.permissionChannel.invokeMethod<String>('request');
     } on PlatformException {
       status = null;
     }
@@ -72,8 +57,20 @@ class _QrCameraState extends State<QrCamera> with WidgetsBindingObserver {
     });
   }
 
+  // Opening Settings stops Zigner, which locks the vault; the user unlocks and scans again.
+  void _openSettings() =>
+      QrCamera.permissionChannel.invokeMethod<void>('openAppSettings');
+
+  void _retry() => setState(() {
+    _access = _Access.granted;
+    _failure = null;
+    _issue = null;
+    _hasTorch = false;
+    _torchOn = false;
+  });
+
   void _attach(int id) {
-    final camera = MethodChannel('$_viewType/$id');
+    final camera = MethodChannel('${QrCamera.viewType}/$id');
     camera.setMethodCallHandler(_fromCamera);
     _camera = camera;
     camera.invokeMethod<void>('start');
@@ -81,26 +78,32 @@ class _QrCameraState extends State<QrCamera> with WidgetsBindingObserver {
 
   Future<void> _fromCamera(MethodCall call) async {
     if (!mounted) return;
+    final arguments = call.arguments;
     switch (call.method) {
       case 'code':
-        final text = call.arguments;
-        if (text is String && text.isNotEmpty) widget.onCode(text);
+        if (arguments is String && arguments.isNotEmpty) widget.onCode(arguments);
       case 'ready':
-        final info = call.arguments as Map<Object?, Object?>;
-        setState(() => _hasTorch = info['torch'] == true);
+        if (arguments is Map) setState(() => _hasTorch = arguments['torch'] == true);
+      case 'issue':
+        setState(() => _issue = arguments is String ? arguments : null);
       case 'stats':
-        setState(() => _stats = call.arguments as Map<Object?, Object?>);
+        if (arguments is Map) setState(() => _stats = arguments);
       case 'error':
         setState(() {
           _access = _Access.failed;
-          _failure = call.arguments as String?;
+          _failure = arguments is String ? arguments : null;
         });
     }
   }
 
   Future<void> _toggleTorch() async {
     final on = !_torchOn;
-    final applied = await _camera?.invokeMethod<bool>('setTorch', on) ?? false;
+    bool applied;
+    try {
+      applied = await _camera?.invokeMethod<bool>('setTorch', on) ?? false;
+    } on PlatformException {
+      applied = false;
+    }
     if (mounted && applied) setState(() => _torchOn = on);
   }
 
@@ -111,11 +114,13 @@ class _QrCameraState extends State<QrCamera> with WidgetsBindingObserver {
       fit: StackFit.expand,
       children: [
         AndroidView(
-          viewType: _viewType,
+          viewType: QrCamera.viewType,
           onPlatformViewCreated: _attach,
           creationParamsCodec: const StandardMessageCodec(),
         ),
-        if (_hasTorch)
+        if (_issue != null)
+          Positioned.fill(child: _Message(_issue!, background: SignerColors.surface.withValues(alpha: 0.85))),
+        if (_hasTorch && _issue == null)
           Positioned(
             right: 12,
             bottom: 12,
@@ -135,24 +140,40 @@ class _QrCameraState extends State<QrCamera> with WidgetsBindingObserver {
       onPressed: _request,
     ),
     _Access.blocked => _Message(
-      'Camera access is off. Allow it in Android Settings, then return to scan.',
+      'Camera access is off. Allow it in Android Settings, then unlock Zigner and scan again.',
       action: 'Open settings',
-      onPressed: () => _permission.invokeMethod<void>('openAppSettings'),
+      onPressed: _openSettings,
+      secondaryAction: 'Ask again',
+      onSecondaryPressed: _request,
     ),
-    _Access.failed => _Message(_failure ?? 'The camera could not start.'),
+    _Access.failed => _Message(
+      _failure ?? 'The camera could not start.',
+      action: 'Try again',
+      onPressed: _retry,
+    ),
   };
 }
 
 class _Message extends StatelessWidget {
-  const _Message(this.text, {this.action, this.onPressed});
+  const _Message(
+    this.text, {
+    this.action,
+    this.onPressed,
+    this.secondaryAction,
+    this.onSecondaryPressed,
+    this.background = SignerColors.surface,
+  });
 
   final String text;
   final String? action;
   final VoidCallback? onPressed;
+  final String? secondaryAction;
+  final VoidCallback? onSecondaryPressed;
+  final Color background;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: SignerColors.surface,
+    color: background,
     child: Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -164,6 +185,8 @@ class _Message extends StatelessWidget {
               const SizedBox(height: 16),
               OutlinedButton(onPressed: onPressed, child: Text(action!)),
             ],
+            if (secondaryAction != null)
+              TextButton(onPressed: onSecondaryPressed, child: Text(secondaryAction!)),
           ],
         ),
       ),
