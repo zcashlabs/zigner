@@ -10,6 +10,7 @@ import android.view.MotionEvent
 
 class MainActivity : FlutterActivity() {
     private var vault: SeedVaultChannel? = null
+    private var cameraPermission: CameraPermission? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -23,6 +24,19 @@ class MainActivity : FlutterActivity() {
         vault = SeedVaultChannel(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.zcash.zigner/seed_vault")
             .setMethodCallHandler(vault)
+        cameraPermission = CameraPermission(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.zcash.zigner/camera_permission")
+            .setMethodCallHandler(cameraPermission)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            QrCameraViewFactory.VIEW_TYPE,
+            QrCameraViewFactory(this, flutterEngine.dartExecutor.binaryMessenger),
+        )
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (cameraPermission?.onRequestPermissionsResult(requestCode, grantResults) != true) {
+            super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        }
     }
 
     override fun onStart() { super.onStart(); vault?.onForeground() }
