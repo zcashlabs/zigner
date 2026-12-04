@@ -27,6 +27,15 @@ class SeedMaterialTest {
         }
     }
 
+    @Test fun wipeablePhraseMatchesTheWordListForEveryStandardLength() {
+        for (size in listOf(16, 20, 24, 28, 32)) {
+            val entropy = ByteArray(size) { (it * 37 + size).toByte() }
+            val phrase = material.phraseChars(entropy)
+            assertEquals(material.mnemonic(entropy).joinToString(" "), String(phrase))
+            phrase.fill('\u0000')
+        }
+    }
+
     @Test fun unicodePassphrasesUseNfkdAndPreserveSpaces() {
         val entropy = ByteArray(32)
         assertArrayEquals(material.seed(material.pack(entropy, "caf\u00e9")),

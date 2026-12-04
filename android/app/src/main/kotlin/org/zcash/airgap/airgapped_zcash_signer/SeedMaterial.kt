@@ -12,11 +12,38 @@ internal class SeedMaterial(private val words: List<String>) {
     private val indices = words.withIndex().associate { it.value to it.index }
 
     fun mnemonic(entropy: ByteArray): List<String> {
+        val indices = wordIndices(entropy)
+        try { return indices.map { words[it] } } finally { indices.fill(0) }
+    }
+
+    /**
+     * The space-joined phrase as a wipeable buffer. It is written straight from word
+     * indices, so the complete phrase never exists as an immutable String or ordered List.
+     * The caller must clear the returned array.
+     */
+    internal fun phraseChars(entropy: ByteArray): CharArray {
+        val indices = wordIndices(entropy)
+        try {
+            var length = indices.size - 1
+            for (index in indices) length += words[index].length
+            val phrase = CharArray(length)
+            var offset = 0
+            indices.forEachIndexed { position, index ->
+                if (position > 0) phrase[offset++] = ' '
+                val word = words[index]
+                word.toCharArray(phrase, offset, 0, word.length)
+                offset += word.length
+            }
+            return phrase
+        } finally { indices.fill(0) }
+    }
+
+    private fun wordIndices(entropy: ByteArray): IntArray {
         require(entropy.size in 16..32 && entropy.size % 4 == 0)
         val hash = MessageDigest.getInstance("SHA-256").digest(entropy)
         try {
             val bitCount = entropy.size * 8
-            return (0 until (bitCount + bitCount / 32) / 11).map { word ->
+            return IntArray((bitCount + bitCount / 32) / 11) { word ->
                 var index = 0
                 for (offset in 0..10) {
                     val bit = word * 11 + offset
@@ -27,7 +54,7 @@ internal class SeedMaterial(private val words: List<String>) {
                     }
                     index = (index shl 1) or value
                 }
-                words[index]
+                index
             }
         } finally { hash.fill(0) }
     }
@@ -97,8 +124,7 @@ internal class SeedMaterial(private val words: List<String>) {
             "Invalid signer data."
         }
         val entropy = payload.copyOfRange(1, size + 1)
-        val phrase = try { mnemonic(entropy).joinToString(" ").toCharArray() }
-        finally { entropy.fill(0) }
+        val phrase = try { phraseChars(entropy) } finally { entropy.fill(0) }
         val salt = ByteArray(8 + payload.size - size - 1)
         "mnemonic".toByteArray(Charsets.UTF_8).copyInto(salt)
         payload.copyInto(salt, 8, size + 1)
