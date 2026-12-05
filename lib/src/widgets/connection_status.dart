@@ -68,20 +68,39 @@ class _DeviceConnectionsState extends State<DeviceConnections> {
 }
 
 class OpenQuickSettings extends StatelessWidget {
-  const OpenQuickSettings({super.key});
+  const OpenQuickSettings({super.key, this.filled = false});
+
+  final bool filled;
+
+  Future<void> _open(BuildContext context) async {
+    try {
+      await const SeedVault().openQuickSettings();
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(vaultErrorMessage(error))));
+      }
+    }
+  }
 
   @override
-  Widget build(BuildContext context) => TextButton(
-    onPressed: () async {
-      try {
-        await const SeedVault().openQuickSettings();
-      } catch (error) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(vaultErrorMessage(error))));
-        }
-      }
-    },
-    child: const Text('Open quick settings'),
-  );
+  Widget build(BuildContext context) {
+    const label = Text('Open quick settings');
+    if (!filled) {
+      return TextButton(onPressed: () => _open(context), child: label);
+    }
+    return FilledButton(
+      onPressed: () => _open(context),
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        textStyle: const TextStyle(
+          fontFamily: 'Geist',
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      child: label,
+    );
+  }
 }

@@ -86,23 +86,29 @@ class _HomeScreenState extends State<HomeScreen> {
         (false, false) => 'No network connected',
         _ => 'Network status unavailable',
       };
-      final indicators = Wrap(
-        alignment: WrapAlignment.center,
-        spacing: 6,
-        runSpacing: 8,
+      final indicators = Column(
         children: [
-          SignerChip(
-            _status.backupChecked ? 'Backup checked' : 'Backup unchecked',
-            tone: _status.backupChecked
-                ? NoticeTone.success
-                : NoticeTone.neutral,
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _SafetyPill(
+                _status.backupChecked ? 'Backup checked' : 'Backup unchecked',
+                tone: _status.backupChecked
+                    ? NoticeTone.success
+                    : NoticeTone.neutral,
+              ),
+              const _SafetyPill('Secure chip'),
+            ],
           ),
-          const SignerChip('Secure chip', tone: NoticeTone.success),
-          if (airplane != null)
-            SignerChip(
+          if (airplane != null) ...[
+            const SizedBox(height: 8),
+            _SafetyPill(
               airplane ? 'Airplane mode' : 'Airplane mode off',
               tone: offline ? NoticeTone.success : NoticeTone.caution,
             ),
+          ],
         ],
       );
       return SignerPage(
@@ -124,20 +130,24 @@ class _HomeScreenState extends State<HomeScreen> {
             : indicators,
         children: [
           if (online == true || airplane == false) ...[
-            QuietNotice(
-              online == true
-                  ? wifi == true
-                        ? 'This phone is online. Wi-Fi is on. Turn on airplane mode and turn off Wi-Fi to keep your vault offline.'
-                        : 'This phone is online. Turn on airplane mode to keep your vault offline.'
-                  : 'Airplane mode is off. Turn it on to keep your vault offline.',
-              tone: NoticeTone.caution,
+            _ConnectionWarning(
+              headline: online == true
+                  ? 'This phone is online.'
+                  : 'Airplane mode is off.',
+              detail: switch ((online, wifi, airplane)) {
+                (true, true, true) =>
+                  'Wi-Fi is on. Turn off Wi-Fi to keep your vault offline.',
+                (true, true, _) => 'Wi-Fi is on. Turn on airplane mode to keep your vault offline.',
+                (true, _, _) =>
+                  'Turn on airplane mode to keep your vault offline.',
+                _ => 'Turn it on to keep your vault offline.',
+              },
             ),
-            const OpenQuickSettings(),
-            const SizedBox(height: 10),
+            const SizedBox(height: 16),
           ],
           Card(
             margin: EdgeInsets.zero,
-            color: dark ? const Color(0xFF252324) : SignerColors.ink,
+            color: SignerColors.ink,
             elevation: 0,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
@@ -145,36 +155,57 @@ class _HomeScreenState extends State<HomeScreen> {
             clipBehavior: Clip.antiAlias,
             child: Stack(
               children: [
-                const Positioned(
-                  top: -20,
-                  right: -20,
-                  child: CustomPaint(
-                    size: Size.square(140),
-                    painter: _AccountPattern(),
+                if (offline)
+                  const Positioned(
+                    top: -20,
+                    right: -20,
+                    child: CustomPaint(
+                      size: Size.square(140),
+                      painter: _AccountPattern(),
+                    ),
                   ),
-                ),
                 Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        status.toUpperCase(),
-                        style: TextStyle(
-                          fontFamily: 'GeistMono',
-                          letterSpacing: 1.1,
-                          fontSize: 11,
-                          color: online == true
-                              ? const Color(0xFFF2807B)
-                              : SignerColors.gold,
-                        ),
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: offline ? SignerColors.gold : null,
+                              border: Border.all(
+                                color: SignerColors.gold,
+                                width: 1.5,
+                              ),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              status.toUpperCase(),
+                              style: const TextStyle(
+                                fontFamily: 'GeistMono',
+                                letterSpacing: 1.1,
+                                fontSize: 11,
+                                color: SignerColors.gold,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 18),
-                      Text(
+                      const Text(
                         'Main account',
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          color: const Color(0xFFF3F1EC),
+                        style: TextStyle(
+                          fontFamily: 'Lora',
                           fontSize: 28,
+                          fontWeight: FontWeight.w400,
+                          height: 34 / 28,
+                          color: Colors.white,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -196,8 +227,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          SignerCard(
-            padding: EdgeInsets.zero,
+          Material(
+            color: theme.colorScheme.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(color: theme.colorScheme.onSurface, width: 1.5),
+            ),
+            clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: _busy ? null : _scan,
               child: Padding(
@@ -208,28 +244,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: SignerColors.gold,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: const Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Icon(
-                              Icons.qr_code_scanner_rounded,
-                              size: 26,
-                              color: SignerColors.ink,
-                            ),
-                          ),
-                        ),
+                        const _ScanTileIcon(),
                         const Icon(Icons.arrow_forward_rounded, size: 22),
                       ],
                     ),
                     const SizedBox(height: 16),
                     Text(
                       _busy ? 'Checking request…' : 'Sign a payment',
-                      style: theme.textTheme.headlineSmall?.copyWith(
+                      style: const TextStyle(
+                        fontFamily: 'Lora',
+                        fontWeight: FontWeight.w400,
                         fontSize: 24,
+                        height: 30 / 24,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -237,34 +263,259 @@ class _HomeScreenState extends State<HomeScreen> {
                       online == true
                           ? 'Best done with airplane mode on.'
                           : 'Scan the code Vizor shows you, check it, approve.',
-                      style: theme.textTheme.bodySmall,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        letterSpacing: -.25,
+                        fontWeight: FontWeight.w400,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          SignerCard(
-            padding: EdgeInsets.zero,
-            child: ListTile(
-              onTap: _busy
-                  ? null
-                  : () => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => const AccountExportScreen(),
+          if (online != true) ...[
+            const SizedBox(height: 16),
+            SignerCard(
+              padding: EdgeInsets.zero,
+              child: InkWell(
+                onTap: _busy
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => const AccountExportScreen(),
+                        ),
                       ),
-                    ),
-              leading: const Icon(Icons.qr_code_2_rounded),
-              title: const Text('Connect Vizor'),
-              subtitle: const Text('Show your account code'),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      _HomeIcon(
+                        icon: Icons.qr_code_2_rounded,
+                        background: theme.colorScheme.surfaceContainerHighest,
+                        foreground: theme.colorScheme.onSurface,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Connect Vizor',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Show your account code',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
+          ],
         ],
       );
     },
   );
+}
+
+class _ScanTileIcon extends StatelessWidget {
+  const _ScanTileIcon();
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: SignerColors.gold,
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: const Padding(
+      padding: EdgeInsets.all(13),
+      child: CustomPaint(size: Size.square(26), painter: _ScanGlyph()),
+    ),
+  );
+}
+
+class _ScanGlyph extends CustomPainter {
+  const _ScanGlyph();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    final path = Path()
+      ..moveTo(3, 8)
+      ..lineTo(3, 4)
+      ..lineTo(7, 4)
+      ..moveTo(17, 4)
+      ..lineTo(21, 4)
+      ..lineTo(21, 8)
+      ..moveTo(21, 16)
+      ..lineTo(21, 20)
+      ..lineTo(17, 20)
+      ..moveTo(7, 20)
+      ..lineTo(3, 20)
+      ..lineTo(3, 16)
+      ..moveTo(3, 12)
+      ..lineTo(21, 12);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = SignerColors.ink
+        ..strokeWidth = 1.7
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScanGlyph oldDelegate) => false;
+}
+
+class _HomeIcon extends StatelessWidget {
+  const _HomeIcon({
+    required this.icon,
+    required this.background,
+    required this.foreground,
+  });
+
+  final IconData icon;
+  final Color background, foreground;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 36,
+    height: 36,
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Icon(icon, color: foreground, size: 20),
+  );
+}
+
+class _ConnectionWarning extends StatelessWidget {
+  const _ConnectionWarning({required this.headline, required this.detail});
+
+  final String headline, detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = dark ? const Color(0xFFF6CB5E) : const Color(0xFF5E4100);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: ZignerTheme.goldWell(context),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.wifi, size: 18, color: foreground),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: headline,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        TextSpan(text: ' $detail'),
+                      ],
+                    ),
+                    style: TextStyle(
+                      color: foreground,
+                      fontSize: 13,
+                      height: 19 / 13,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const OpenQuickSettings(filled: true),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SafetyPill extends StatelessWidget {
+  const _SafetyPill(this.label, {this.tone = NoticeTone.success});
+
+  final String label;
+  final NoticeTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final (fill, ink, border, icon) = switch (tone) {
+      NoticeTone.success => (
+        dark ? const Color(0xFF16291F) : const Color(0xFFE2EFE6),
+        colors.tertiary,
+        null,
+        Icons.check,
+      ),
+      NoticeTone.caution => (
+        ZignerTheme.goldWell(context),
+        dark ? const Color(0xFFF6CB5E) : const Color(0xFF5E4100),
+        dark ? const Color(0xFF5C4A17) : const Color(0xFFEED48A),
+        Icons.info_outline,
+      ),
+      _ => (
+        colors.surfaceContainerHighest,
+        colors.onSurfaceVariant,
+        null,
+        Icons.info_outline,
+      ),
+    };
+    return Container(
+      constraints: const BoxConstraints(minHeight: 32),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(99),
+        border: border == null ? null : Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: ink),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: ink,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _AccountPattern extends CustomPainter {
