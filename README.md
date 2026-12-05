@@ -34,7 +34,8 @@ are implemented in Rust and exposed through `flutter_rust_bridge`.
 - Practice a three-word paper-backup check without displaying the stored phrase.
   Imported signers show backup unchecked until this succeeds.
 - Erase a signer only after a backup acknowledgement, typing `erase`, and
-  authenticated vault decryption. Erasure destroys the Keystore key and local ciphertext.
+  Android authentication. Erase proves authentication with an encryption, never
+  decrypts the vault, and destroys the Keystore key and local ciphertext.
 - Export account 0's testnet UFVK as an animated `zcash-accounts` UR.
 - Import that watch-only account into the compatible Vizor desktop prototype.
 - Scan animated `zcash-sign-batch` requests containing compact PCZTs.
@@ -123,10 +124,23 @@ flutter build apk --debug
 The debug APK is written beneath `build/app/outputs/flutter-apk/`.
 Release signing must be configured separately; release builds do not use the debug key.
 
+Before a release, and in CI, check what the release APK ships:
+
+```sh
+tool/verify_release.sh
+```
+
+It confirms that Gradle refuses the vault self-test settings for every build but
+the self-test debug build. It builds the release APK, then checks each ABI's
+`libsigner_core.so`: it must be the release Cargo output, re-stripping it with
+the NDK must reproduce the APK entry byte for byte, and it must contain no
+self-test hooks. Finally it checks that R8 kept `NativeSigner` and its natives
+under their own names.
+
 For a real authenticated vault round-trip on a connected Android phone:
 
 ```sh
-ORG_GRADLE_PROJECT_zignerVaultSelfTest=true flutter test --no-pub integration_test/vault_auth_test.dart -d <device-id>
+tool/vault_selftest.sh test --no-pub integration_test/vault_auth_test.dart -d <device-id>
 ```
 
 This installs **Zigner vault self-test** under the separate `.vault_test` app ID.

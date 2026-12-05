@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:airgapped_zcash_signer/src/screens/home_screen.dart';
 import 'package:airgapped_zcash_signer/src/security/seed_vault.dart';
@@ -66,6 +67,99 @@ void main() {
       expect(calls.map((c) => c.method), isNot(contains('readSeed')));
     },
   );
+
+  test('no SeedVault method returns raw bytes', () async {
+    // Well-formed replies for every method Dart can call.
+    handler = (call) async => switch (call.method) {
+      'status' => {'hasSigner': true, 'ready': true, 'protection': 'StrongBox'},
+      'generate' => {
+        'words': ['abandon', 'about'],
+        'challenge': [0, 1, 2],
+        'questions': [
+          {
+            'index': 0,
+            'choices': ['abandon', 'ability'],
+          },
+        ],
+      },
+      'checkBackupWord' => {'correct': true, 'complete': false},
+      'practiceBackup' => {
+        'questions': [
+          {
+            'index': 3,
+            'choices': ['abandon', 'ability'],
+          },
+        ],
+      },
+      'inspectPhrase' => {
+        'count': 12,
+        'valid': true,
+        'suggestions': ['about'],
+      },
+      'exportAccount' => ['UR:ZCASH-ACCOUNTS/1-1/AB'],
+      'signBatch' => {
+        'requestIdHex': 'ab',
+        'signatureCount': 1,
+        'urParts': ['UR:ZCASH-BATCH-SIG-RESULT/1-1/CD'],
+      },
+      _ => null,
+    };
+    const vault = SeedVault();
+    // These are typed `Future<void>`: Dart callers cannot read a reply.
+    await vault.prepareImport('abandon about');
+    await vault.confirmBackup(['a', 'b', 'c']);
+    await vault.save();
+    await vault.unlock();
+    await vault.erase('erase');
+    await vault.restartBackupCheck();
+    await vault.discardDraft();
+    final results = <String, Object?>{
+      'status': await vault.status(),
+      'generate': await vault.generate(),
+      'checkBackupWord': await vault.checkBackupWord(0, 'abandon'),
+      'practiceBackup': await vault.practiceBackup(),
+      'inspectPhrase': await vault.inspectPhrase('abandon'),
+      'exportAccount': await vault.exportAccount(),
+      'signBatch': await vault.signBatch(Uint8List(1), 'f' * 64),
+    };
+    bool holdsBytes(Object? value) => switch (value) {
+      TypedData() => true,
+      RecoveryDraft(:final words, :final challenge, :final questions) =>
+        holdsBytes(words) || holdsBytes(challenge) || holdsBytes(questions),
+      BackupQuestion(:final choices) => holdsBytes(choices),
+      PhraseInspection(:final suggestions) => holdsBytes(suggestions),
+      SignedBatchResult(:final urParts) => holdsBytes(urParts),
+      Iterable() => value.any(holdsBytes),
+      Map() => value.values.any(holdsBytes),
+      _ => false,
+    };
+    for (final MapEntry(:key, :value) in results.entries) {
+      expect(holdsBytes(value), isFalse, reason: key);
+    }
+
+    // A reply that carried bytes where text belongs is refused, not passed on.
+    final bytes = Uint8List.fromList(List.filled(64, 7));
+    handler = (call) async => switch (call.method) {
+      'exportAccount' => bytes,
+      'signBatch' => {
+        'requestIdHex': 'ab',
+        'signatureCount': 1,
+        'urParts': bytes,
+      },
+      'practiceBackup' => {
+        'questions': [
+          {'index': 0, 'choices': bytes},
+        ],
+      },
+      _ => null,
+    };
+    await expectLater(vault.exportAccount(), throwsA(isA<TypeError>()));
+    await expectLater(
+      vault.signBatch(Uint8List(1), 'f' * 64),
+      throwsA(isA<TypeError>()),
+    );
+    await expectLater(vault.practiceBackup(), throwsA(isA<TypeError>()));
+  });
 
   test('a stale authorizationEnded signal changes nothing', () async {
     final reply = Completer<Object?>();

@@ -232,40 +232,44 @@ internal class SeedVaultChannel(
                 // Unlock gates only the UI, so it does not decrypt the vault: it proves
                 // a fresh authorization of the same auth-per-use key with an encryption.
                 val checked = precheck()
-                authenticate(op, VaultCipher.unlockProof(checked.key), "Unlock your signer") { authorized ->
-                    VaultCipher.completeUnlockProof(authorized)
+                authenticate(op, VaultCipher.forPrompt(call.method, checked.key, checked.iv), "Unlock your signer") { authorized ->
+                    VaultCipher.completeAuthProof(authorized)
                     null
                 }
             }
-            "practiceBackup", "erase" -> {
-                if (call.method == "erase") userRequire(call.argument<String>("confirmation") == "erase") { "Type erase to confirm." }
+            "erase" -> {
+                userRequire(call.argument<String>("confirmation") == "erase") { "Type erase to confirm." }
                 val checked = precheck()
-                val cipher = VaultCipher.decrypt(checked.key, checked.iv)
-                val title = if (call.method == "erase") "Erase this signer" else "Check your paper backup"
-                authenticate(op, cipher, title) { authorized ->
+                // Erase needs proof of a fresh authorization, not the seed: like unlock,
+                // the prompt authorizes an encryption and the vault is never decrypted.
+                authenticate(op, VaultCipher.forPrompt(call.method, checked.key, checked.iv), "Erase this signer") { authorized ->
+                    VaultCipher.completeAuthProof(authorized)
+                    // Destroy the hardware key first. Any remaining ciphertext is unusable.
+                    store.deleteEntry(ALIAS)
+                    file.delete()
+                    metadata.edit().clear().commit()
+                    clearDraft()
+                    null
+                }
+            }
+            "practiceBackup" -> {
+                val checked = precheck()
+                val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
+                authenticate(op, cipher, "Check your paper backup") { authorized ->
                     val plaintext = VaultCipher.completeAuthorized(authorized, checked.ciphertext)
                     try {
-                        if (call.method == "erase") {
-                            // Destroy the hardware key first. Any remaining ciphertext is unusable.
-                            store.deleteEntry(ALIAS)
-                            file.delete()
-                            metadata.edit().clear().commit()
-                            clearDraft()
-                            null
-                        } else {
-                            clearDraft()
-                            val size = plaintext[0].toInt() and 255
-                            userRequire(size in 16..32 && size % 4 == 0 && plaintext.size >= size + 1) { "Invalid signer data." }
-                            val entropy = plaintext.copyOfRange(1, size + 1)
-                            try {
-                                draft = material.pack(entropy, "")
-                                practicing = true
-                                challenge = material.mnemonic(entropy).indices.toMutableList().also {
-                                    java.util.Collections.shuffle(it, SecureRandom())
-                                }.take(3).sorted()
-                                mapOf("questions" to material.questions(entropy, challenge))
-                            } finally { entropy.fill(0) }
-                        }
+                        clearDraft()
+                        val size = plaintext[0].toInt() and 255
+                        userRequire(size in 16..32 && size % 4 == 0 && plaintext.size >= size + 1) { "Invalid signer data." }
+                        val entropy = plaintext.copyOfRange(1, size + 1)
+                        try {
+                            draft = material.pack(entropy, "")
+                            practicing = true
+                            challenge = material.mnemonic(entropy).indices.toMutableList().also {
+                                java.util.Collections.shuffle(it, SecureRandom())
+                            }.take(3).sorted()
+                            mapOf("questions" to material.questions(entropy, challenge))
+                        } finally { entropy.fill(0) }
                     } finally { plaintext.fill(0) }
                 }
             }
@@ -274,7 +278,7 @@ internal class SeedVaultChannel(
                 userCheck(nativeReady && probeNative()) { NativeErrors.NOT_READY }
                 val request = if (call.method == "signBatch") signRequest(call) else null
                 val checked = precheck()
-                val cipher = VaultCipher.decrypt(checked.key, checked.iv)
+                val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
                 val title = if (request == null) "Export viewing key" else "Sign this request"
                 authorizedWork[op.id] = { authorized -> exportSign.run(op, authorized, checked.ciphertext, request) }
                 prompt(op, cipher, title)
@@ -418,7 +422,7 @@ internal class SeedVaultChannel(
             }
             finish(op, outcome)
             // Best effort, after the result is dispatched so the reservation is not extended.
-            if (op.method in DECRYPTING) Runtime.getRuntime().gc()
+            if (op.method in VaultCipher.DECRYPTING) Runtime.getRuntime().gc()
         }
     }
 
@@ -474,7 +478,5 @@ internal class SeedVaultChannel(
         private const val ALIAS = "zigner.seed-vault.aes256.v1"
         private const val MAX_BATCH_CBOR_BYTES = 80 * 1024
         private val DIGEST_HEX = Regex("^[0-9a-f]{64}$")
-        private val DECRYPTING = setOf("exportAccount", "signBatch", "practiceBackup", "erase")
-
     }
 }
