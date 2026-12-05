@@ -796,7 +796,11 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                         ? 'Airplane mode is off'
                         : 'Airplane mode status unavailable',
                     detail: online == true && wifi == true
-                        ? 'Turn on airplane mode and switch off Wi-Fi.'
+                        ? airplane == true
+                              ? 'Switch off Wi-Fi.'
+                              : 'Turn on airplane mode and switch off Wi-Fi.'
+                        : online == true && airplane == true
+                        ? 'Airplane mode is on, but another connection is active, such as Bluetooth tethering or a cable.'
                         : 'Recommended: keep this phone offline while you use Zigner.',
                   ),
                 ],

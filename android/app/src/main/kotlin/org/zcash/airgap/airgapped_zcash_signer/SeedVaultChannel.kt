@@ -150,9 +150,17 @@ internal class SeedVaultChannel(
                     false
                 }
                 val connectivity = activity.getSystemService(ConnectivityManager::class.java)
-                val network = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                val online = wifi || mobileData ||
-                    network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                // A VPN only carries traffic over another network, and can stay
+                // registered after airplane mode drops that network: count only
+                // the networks underneath it (Bluetooth tethering, Ethernet, …).
+                @Suppress("DEPRECATION")
+                val linked = connectivity.allNetworks.any { network ->
+                    connectivity.getNetworkCapabilities(network)?.let {
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    } == true
+                }
+                val online = wifi || mobileData || linked
                 succeed(op, mapOf("airplane" to airplane, "online" to online, "wifi" to wifi))
             }
             "openQuickSettings" -> main.post {

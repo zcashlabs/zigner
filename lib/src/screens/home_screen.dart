@@ -157,6 +157,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 (true, true, true) =>
                   'Wi-Fi is on. Turn off Wi-Fi to keep your vault offline.',
                 (true, true, _) => 'Wi-Fi is on. Turn on airplane mode to keep your vault offline.',
+                (true, _, true) => 'Airplane mode is on, but another connection is active, such as Bluetooth tethering or a cable. Turn it off to keep your vault offline.',
                 (true, _, _) =>
                   'Turn on airplane mode to keep your vault offline.',
                 _ => 'Turn it on to keep your vault offline.',
