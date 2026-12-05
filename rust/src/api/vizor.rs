@@ -1001,13 +1001,23 @@ mod tests {
             let seed = seed_from_vault_payload(&payload).unwrap();
             export_account_with(seed, 0).unwrap();
         });
-        let cbor = sign_batch_cbor(vec![
-            build_pczt(),
-            vizor_compact_view(build_pczt()),
-            build_pczt(),
-        ]);
+        // The largest batch Zigner accepts: as many Vizor compact PCZTs as fit
+        // under both MAX_BATCH_MESSAGES and the 80 KiB request limit.
+        let compact = vizor_compact_view(build_pczt());
+        let batch = |n: usize| sign_batch_cbor(vec![compact.clone(); n]);
+        let mut count = 1;
+        while count < MAX_BATCH_MESSAGES && decode_batch(batch(count + 1)).is_ok() {
+            count += 1;
+        }
+        assert!(decode_batch(batch(count + 1)).is_err());
+        let cbor = batch(count);
+        println!(
+            "largest accepted batch: {count} transactions, {} B",
+            cbor.len()
+        );
         let sign = peak_stack_use(move || {
-            sign_reviewed(cbor).unwrap();
+            let signed = sign_reviewed(cbor).unwrap();
+            assert_eq!(signed.signature_count as usize, count);
         });
         println!("secret thread stack peak: export {export} B, sign {sign} B");
         assert!(
