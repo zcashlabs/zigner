@@ -140,6 +140,9 @@ void main() {
         int.parse(signBatchFixtureHex.substring(i, i + 2), radix: 16),
     ]);
     final review = inspectVizorBatch(cbor: cbor);
+    expect(review.feeZat, BigInt.from(10000));
+    expect(review.outputs, hasLength(2));
+    expect(review.hiddenZeroValueOutputs, 0);
     // ignore: avoid_print
     print('SELF_TEST_SIGN_PROMPT: authenticate to sign the fixture batch.');
     final signed = await authenticated(

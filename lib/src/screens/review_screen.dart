@@ -53,29 +53,36 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     ?.copyWith(color: SignerColors.mint),
               ),
               const SizedBox(height: 14),
+              _amountLine(feeLabel(review.transactionCount), review.feeZat),
+              const SizedBox(height: 6),
               Text(
                 '${review.transactionCount} transaction${review.transactionCount == 1 ? '' : 's'} · Testnet',
                 style: const TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 16),
               const Text(
-                'Requests with transparent or Sapling outputs are refused, so every output is listed below. This total may include change and excludes the fee.',
+                'Requests with transparent or Sapling outputs are refused, so every output that moves funds is listed below. This total may include your change. The fee is paid on top of it.',
                 style: TextStyle(fontSize: 13, height: 1.55),
               ),
             ],
           ),
         ),
         const SizedBox(height: 20),
-        for (final (index, output) in review.outputs.indexed) ...[
-          SignerCard(child: _detail('Output ${index + 1}', output, mono: true)),
+        for (final (index, label) in outputLabels(
+          review.outputs,
+          review.transactionCount,
+        ).indexed) ...[
+          SignerCard(child: _output(label, review.outputs[index])),
+          const SizedBox(height: 12),
+        ],
+        if (review.hiddenZeroValueOutputs > 0) ...[
+          QuietNotice(hiddenOutputsNotice(review.hiddenZeroValueOutputs)),
           const SizedBox(height: 12),
         ],
         SignerCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _detail('Network fee', 'Not supplied by this review'),
-              const Divider(height: 32),
               _detail(
                 'Spend counts',
                 '${review.orchardSpendCount} Orchard · ${review.ironwoodSpendCount} Ironwood',
@@ -98,13 +105,42 @@ class _ReviewScreenState extends State<ReviewScreen> {
           value: _confirmed,
           onChanged: (v) => setState(() => _confirmed = v ?? false),
           title: const Text(
-            'I reviewed the visible outputs and the review limitations.',
+            'I checked each output, its address and the fee.',
             style: TextStyle(fontSize: 14),
           ),
         ),
       ],
     );
   }
+
+  Widget _output(String label, ReviewedOutput output) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(fontSize: 12, color: SignerColors.textMuted),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        formatZec(output.valueZat),
+        style: const TextStyle(
+          color: SignerColors.text,
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 6),
+      SelectableText(
+        output.address,
+        style: const TextStyle(
+          color: SignerColors.text,
+          fontFamily: 'JetBrainsMono',
+          fontSize: 14,
+          height: 1.6,
+        ),
+      ),
+    ],
+  );
 
   Widget _detail(String label, String value, {bool mono = false}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -126,6 +162,47 @@ class _ReviewScreenState extends State<ReviewScreen> {
     ],
   );
 }
+
+/// The labels of the output cards: each output's number within its
+/// transaction, its pool and, in a batch, the transaction that holds it.
+@visibleForTesting
+List<String> outputLabels(List<ReviewedOutput> outputs, int transactionCount) {
+  final counts = <int, int>{};
+  return [
+    for (final output in outputs)
+      () {
+        final number = counts[output.transaction] =
+            (counts[output.transaction] ?? 0) + 1;
+        final pool = output.ironwood ? 'Ironwood' : 'Orchard';
+        final label = 'Output $number · $pool';
+        return transactionCount > 1
+            ? 'Transaction ${output.transaction} · $label'
+            : label;
+      }(),
+  ];
+}
+
+/// The fee line's label; in a batch the fee covers every transaction.
+@visibleForTesting
+String feeLabel(int transactionCount) =>
+    transactionCount > 1 ? 'Network fee (all transactions)' : 'Network fee';
+
+@visibleForTesting
+String hiddenOutputsNotice(int count) => count == 1
+    ? '1 zero-value output is hidden. It moves no funds.'
+    : '$count zero-value outputs are hidden. They move no funds.';
+
+Widget _amountLine(String label, BigInt zats) => Row(
+  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  children: [
+    Flexible(child: Text(label, style: const TextStyle(fontSize: 13))),
+    const SizedBox(width: 12),
+    Text(
+      formatZec(zats),
+      style: const TextStyle(fontSize: 13, color: SignerColors.text),
+    ),
+  ],
+);
 
 class ConfirmSignScreen extends StatefulWidget {
   const ConfirmSignScreen({
@@ -213,6 +290,11 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
               Text(
                 formatZec(widget.review.visibleOutputTotalZat),
                 style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              _amountLine(
+                feeLabel(widget.review.transactionCount),
+                widget.review.feeZat,
               ),
               const SizedBox(height: 14),
               Text(

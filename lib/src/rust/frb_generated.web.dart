@@ -46,10 +46,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ReviewedOutput> dco_decode_list_reviewed_output(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  ReviewedOutput dco_decode_reviewed_output(dynamic raw);
 
   @protected
   TransactionReview dco_decode_transaction_review(dynamic raw);
@@ -91,10 +97,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ReviewedOutput> sse_decode_list_reviewed_output(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  ReviewedOutput sse_decode_reviewed_output(SseDeserializer deserializer);
 
   @protected
   TransactionReview sse_decode_transaction_review(SseDeserializer deserializer);
@@ -142,11 +156,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_reviewed_output(
+    List<ReviewedOutput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_reviewed_output(
+    ReviewedOutput self,
     SseSerializer serializer,
   );
 

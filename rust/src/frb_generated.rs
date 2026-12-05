@@ -251,7 +251,9 @@ impl SseDecode for crate::api::vizor::BatchReview {
         let mut var_orchardSpendCount = <u32>::sse_decode(deserializer);
         let mut var_ironwoodSpendCount = <u32>::sse_decode(deserializer);
         let mut var_visibleOutputTotalZat = <u64>::sse_decode(deserializer);
-        let mut var_outputs = <Vec<String>>::sse_decode(deserializer);
+        let mut var_feeZat = <u64>::sse_decode(deserializer);
+        let mut var_outputs = <Vec<crate::api::vizor::ReviewedOutput>>::sse_decode(deserializer);
+        let mut var_hiddenZeroValueOutputs = <u32>::sse_decode(deserializer);
         let mut var_requestDigest = <String>::sse_decode(deserializer);
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
         return crate::api::vizor::BatchReview {
@@ -260,7 +262,9 @@ impl SseDecode for crate::api::vizor::BatchReview {
             orchard_spend_count: var_orchardSpendCount,
             ironwood_spend_count: var_ironwoodSpendCount,
             visible_output_total_zat: var_visibleOutputTotalZat,
+            fee_zat: var_feeZat,
             outputs: var_outputs,
+            hidden_zero_value_outputs: var_hiddenZeroValueOutputs,
             request_digest: var_requestDigest,
             warnings: var_warnings,
         };
@@ -312,6 +316,20 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::api::vizor::ReviewedOutput> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::vizor::ReviewedOutput>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -331,6 +349,22 @@ impl SseDecode for Option<Vec<u8>> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for crate::api::vizor::ReviewedOutput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_transaction = <u32>::sse_decode(deserializer);
+        let mut var_ironwood = <bool>::sse_decode(deserializer);
+        let mut var_valueZat = <u64>::sse_decode(deserializer);
+        let mut var_address = <String>::sse_decode(deserializer);
+        return crate::api::vizor::ReviewedOutput {
+            transaction: var_transaction,
+            ironwood: var_ironwood,
+            value_zat: var_valueZat,
+            address: var_address,
+        };
     }
 }
 
@@ -449,7 +483,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::vizor::BatchReview {
             self.orchard_spend_count.into_into_dart().into_dart(),
             self.ironwood_spend_count.into_into_dart().into_dart(),
             self.visible_output_total_zat.into_into_dart().into_dart(),
+            self.fee_zat.into_into_dart().into_dart(),
             self.outputs.into_into_dart().into_dart(),
+            self.hidden_zero_value_outputs.into_into_dart().into_dart(),
             self.request_digest.into_into_dart().into_dart(),
             self.warnings.into_into_dart().into_dart(),
         ]
@@ -486,6 +522,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::simple::DemoSignature>
     for crate::api::simple::DemoSignature
 {
     fn into_into_dart(self) -> crate::api::simple::DemoSignature {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::vizor::ReviewedOutput {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.transaction.into_into_dart().into_dart(),
+            self.ironwood.into_into_dart().into_dart(),
+            self.value_zat.into_into_dart().into_dart(),
+            self.address.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::vizor::ReviewedOutput
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::vizor::ReviewedOutput>
+    for crate::api::vizor::ReviewedOutput
+{
+    fn into_into_dart(self) -> crate::api::vizor::ReviewedOutput {
         self
     }
 }
@@ -555,7 +614,9 @@ impl SseEncode for crate::api::vizor::BatchReview {
         <u32>::sse_encode(self.orchard_spend_count, serializer);
         <u32>::sse_encode(self.ironwood_spend_count, serializer);
         <u64>::sse_encode(self.visible_output_total_zat, serializer);
-        <Vec<String>>::sse_encode(self.outputs, serializer);
+        <u64>::sse_encode(self.fee_zat, serializer);
+        <Vec<crate::api::vizor::ReviewedOutput>>::sse_encode(self.outputs, serializer);
+        <u32>::sse_encode(self.hidden_zero_value_outputs, serializer);
         <String>::sse_encode(self.request_digest, serializer);
         <Vec<String>>::sse_encode(self.warnings, serializer);
     }
@@ -597,6 +658,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::api::vizor::ReviewedOutput> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::vizor::ReviewedOutput>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -614,6 +685,16 @@ impl SseEncode for Option<Vec<u8>> {
         if let Some(value) = self {
             <Vec<u8>>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::vizor::ReviewedOutput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.transaction, serializer);
+        <bool>::sse_encode(self.ironwood, serializer);
+        <u64>::sse_encode(self.value_zat, serializer);
+        <String>::sse_encode(self.address, serializer);
     }
 }
 
