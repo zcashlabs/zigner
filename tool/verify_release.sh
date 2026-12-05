@@ -37,12 +37,27 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 ok() { echo "ok:   $*"; }
-sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# A missing hash tool aborts the run. sha runs in a subshell, so it cannot abort
+# it; instead a file it cannot hash yields a unique value that matches nothing.
+if command -v sha256sum >/dev/null; then hasher=(sha256sum)
+elif command -v shasum >/dev/null; then hasher=(shasum -a 256)
+else echo "need sha256sum or shasum" >&2; exit 1; fi
+sha() {
+  local out
+  out=$("${hasher[@]}" "$1" 2>/dev/null) || out=""
+  out=${out%% *}
+  if [[ ${#out} -ne 64 ]]; then
+    echo "could not hash $1" >&2
+    out="unhashable-$1-$RANDOM$RANDOM"
+  fi
+  echo "$out"
+}
 
 # --- 1. Self-test guard -----------------------------------------------------
 if [[ $guards -eq 1 ]]; then
   selftest_flags="--cfg"$'\x1f'"zigner_selftest"
-  # expect <0|1> <description> <env...> -- <gradle args...>
+  # expect <0|message> <description> <env...> -- <gradle args...>
+  # A refusal counts only if Gradle printed the expected message.
   expect() {
     local want=$1 what=$2; shift 2
     local env=()
@@ -51,16 +66,27 @@ if [[ $guards -eq 1 ]]; then
     local got=0
     (cd android && env ${env[@]+"${env[@]}"} ./gradlew -q --dry-run -PskipDependencyChecks=true "$@" \
       >"$work/gradle.log" 2>&1) || got=1
-    if [[ $got -eq $want ]]; then ok "guard: $what"; else fail "guard: $what (exit $got)"; sed -n 1,20p "$work/gradle.log" >&2; fi
+    if [[ $want == 0 && $got -eq 0 ]] || { [[ $want != 0 && $got -eq 1 ]] && grep -qF -- "$want" "$work/gradle.log"; }; then
+      ok "guard: $what"
+    else fail "guard: $what (exit $got)"; sed -n 1,20p "$work/gradle.log" >&2; fi
   }
   rust="CARGO_ENCODED_RUSTFLAGS=$selftest_flags"
+  by_name="not the self-test debug build"
+  by_property="applies only to the debug build"
+  by_graph="Vault self-test settings apply only to the debug build"
+  needs_cfg="requires its Rust cfg"
   expect 0 "self-test debug build is allowed" "$rust" -- assembleDebug -PzignerVaultSelfTest=true
-  for task in assembleRelease assembleProfile assemble build bundle bundleRelease; do
-    expect 1 "self-test cfg refused for $task" "$rust" -- "$task" -PzignerVaultSelfTest=true
-    expect 1 "self-test property refused for $task" -- "$task" -PzignerVaultSelfTest=true
+  for task in assembleRelease assembleProfile bundleRelease; do
+    expect "$by_name" "self-test cfg refused for $task" "$rust" -- "$task" -PzignerVaultSelfTest=true
+    expect "$by_property" "self-test property refused for $task" -- "$task" -PzignerVaultSelfTest=true
   done
-  expect 1 "self-test cfg refused for an ordinary debug build" "$rust" -- assembleDebug
-  expect 1 "self-test property alone refused for debug" -- assembleDebug -PzignerVaultSelfTest=true
+  # Aggregate tasks name no variant: only the scheduled-task guard catches them.
+  for task in assemble build bundle; do
+    expect "$by_graph" "self-test cfg refused for $task" "$rust" -- "$task" -PzignerVaultSelfTest=true
+    expect "$by_name" "self-test cfg alone refused for $task" "$rust" -- "$task"
+  done
+  expect "$by_name" "self-test cfg refused for an ordinary debug build" "$rust" -- assembleDebug
+  expect "$needs_cfg" "self-test property alone refused for debug" -- assembleDebug -PzignerVaultSelfTest=true
   expect 0 "ordinary aggregate build is allowed" -- assemble
 fi
 
@@ -117,10 +143,17 @@ for abi in $abis; do
   if [[ -n $matched ]]; then ok "$abi: re-stripping the Cargo output reproduces the APK entry ($(echo "$matched" | sed 's#.*/ndk/\([^/]*\)/.*#NDK \1#'))"
   else fail "$abi: no NDK llvm-strip reproduces the APK entry from the Cargo output"; fi
 
+  clean=1
   for marker in setFault checkpointDone NativeFaults zigner-selftest-panic-marker ZSEED; do
-    if LC_ALL=C grep -aq -- "$marker" "$entry"; then fail "$abi: APK library contains self-test string '$marker'"; fi
+    found=0
+    LC_ALL=C grep -aqF -- "$marker" "$entry" || found=$?
+    case $found in
+      0) fail "$abi: APK library contains self-test string '$marker'"; clean=0 ;;
+      1) ;;
+      *) fail "$abi: could not search the APK library for '$marker'"; clean=0 ;;
+    esac
   done
-  ok "$abi: no self-test strings in the APK library"
+  [[ $clean -eq 0 ]] || ok "$abi: no self-test strings in the APK library"
 done
 
 # --- 3. R8 keep rule ----------------------------------------------------------

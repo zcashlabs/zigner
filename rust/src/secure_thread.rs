@@ -39,14 +39,12 @@ where
     outcome
 }
 
-/// Self-test builds (and unit tests on Linux and Android) prove the claim above: the
+/// Self-test builds (and unit tests on Android) prove the claim above: the
 /// thread records the `/proc/self/maps` range that holds its stack, and after
 /// the join that exact range must be gone, on success and on panic alike.
-/// Elsewhere this is a no-op.
-#[cfg(any(
-    zigner_selftest,
-    all(test, any(target_os = "linux", target_os = "android"))
-))]
+/// Elsewhere this is a no-op. Bionic unmaps a joined thread's stack; glibc
+/// keeps it in a stack cache, so the check is not used on Linux hosts.
+#[cfg(any(zigner_selftest, all(test, target_os = "android")))]
 mod unmap_check {
     use std::sync::{Arc, Mutex};
 
@@ -107,10 +105,7 @@ mod unmap_check {
     }
 }
 
-#[cfg(not(any(
-    zigner_selftest,
-    all(test, any(target_os = "linux", target_os = "android"))
-)))]
+#[cfg(not(any(zigner_selftest, all(test, target_os = "android"))))]
 mod unmap_check {
     use crate::error_code::ErrorCode;
 
@@ -161,7 +156,7 @@ pub(crate) mod tests {
 
     /// The success and panic paths both pass the unmapping check, and the
     /// check sees a live stack mapping while the thread runs.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "android")]
     #[test]
     fn secret_thread_stack_is_unmapped_after_join() {
         let live = run(|| {
