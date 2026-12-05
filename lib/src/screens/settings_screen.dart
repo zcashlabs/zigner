@@ -7,13 +7,32 @@ import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
 import 'account_export_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.onLock,
     required this.onErased,
+    this.changeDetection = false,
   });
   final VoidCallback onLock, onErased;
+  final bool changeDetection;
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late bool _changeDetection = widget.changeDetection;
+  VoidCallback get onLock => widget.onLock;
+  VoidCallback get onErased => widget.onErased;
+
+  Future<void> _turnOn() async {
+    final on = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const ChangeDetectionScreen()),
+    );
+    if (on == true && mounted) setState(() => _changeDetection = true);
+  }
+
   @override
   Widget build(BuildContext context) => SignerPage(
     onBack: () => Navigator.pop(context),
@@ -46,6 +65,13 @@ class SettingsScreen extends StatelessWidget {
           MaterialPageRoute(builder: (_) => const PracticeBackupScreen()),
         ),
       ),
+      _row(
+        context,
+        Icons.call_split_rounded,
+        'Change detection',
+        _changeDetection ? 'On' : 'Off · tap to turn on',
+        _changeDetection ? null : _turnOn,
+      ),
       const Divider(height: 32),
       _row(
         context,
@@ -75,7 +101,7 @@ class SettingsScreen extends StatelessWidget {
     IconData icon,
     String title,
     String detail,
-    VoidCallback action,
+    VoidCallback? action,
   ) => ListTile(
     contentPadding: const EdgeInsets.symmetric(vertical: 8),
     leading: Icon(icon, color: SignerColors.mint),
@@ -84,8 +110,82 @@ class SettingsScreen extends StatelessWidget {
       style: const TextStyle(fontSize: 15, color: SignerColors.text),
     ),
     subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
-    trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+    trailing: action == null
+        ? null
+        : const Icon(Icons.chevron_right_rounded, size: 20),
     onTap: action,
+  );
+}
+
+/// Turns change detection on again: one prompt decrypts the signer to derive
+/// the view-only keys, a second seals them under their own hardware key.
+/// Pops `true` once it is on.
+class ChangeDetectionScreen extends StatefulWidget {
+  const ChangeDetectionScreen({super.key});
+  @override
+  State<ChangeDetectionScreen> createState() => _ChangeDetectionScreenState();
+}
+
+class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
+  bool _busy = false, _done = false;
+  String? _error;
+
+  Future<void> _start() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    const vault = SeedVault();
+    try {
+      await vault.prepareViewKeys();
+      await vault.sealViewKeys();
+      if (mounted) setState(() => _done = true);
+    } catch (e) {
+      // Nothing half-done is kept: Android drops pending keys on discard.
+      unawaited(vault.discardDraft().catchError((Object _) {}));
+      if (mounted) setState(() => _error = vaultErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: SignerPage(
+      onBack: _busy ? null : () => Navigator.pop(context, _done),
+      title: _done ? 'Change detection\nis on.' : 'Turn on\nchange detection.',
+      description: _done
+          ? 'Zigner now labels change and your own addresses when you review a request.'
+          : 'Zigner will unlock your signer once to make a view-only key, then once more to lock that key away. Nothing is signed.',
+      footer: _done
+          ? FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Done'),
+            )
+          : FilledButton.icon(
+              onPressed: _busy ? null : _start,
+              icon: const Icon(Icons.fingerprint_rounded),
+              label: Text(_busy ? 'Waiting for Android…' : 'Unlock to start'),
+            ),
+      children: [
+        const SignerCard(
+          child: InfoRow(
+            icon: Icons.visibility_outlined,
+            title: 'View-only',
+            detail: 'The key can recognise payments to this account. It cannot spend, and it never leaves Zigner.',
+          ),
+        ),
+        if (_done) ...[
+          const SizedBox(height: 16),
+          const QuietNotice('Change detection is on.'),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 16),
+          QuietNotice(_error!, warning: true),
+        ],
+      ],
+    ),
   );
 }
 

@@ -10,9 +10,14 @@ internal object NativeErrors {
     const val POLICY = "E_POLICY"
     const val DIGEST = "E_DIGEST"
     const val ACCOUNT = "E_ACCOUNT"
+    const val REVIEW = "E_REVIEW"
+    const val VIEWKEYS = "E_VIEWKEYS"
     const val INTERRUPTED = "E_INTERRUPTED"
     const val INTERNAL = "E_INTERNAL"
-    private val codes = setOf(PAYLOAD, POLICY, DIGEST, ACCOUNT, INTERRUPTED, INTERNAL)
+    private val codes = setOf(PAYLOAD, POLICY, DIGEST, ACCOUNT, REVIEW, VIEWKEYS, INTERRUPTED, INTERNAL)
+
+    const val REVIEW_MESSAGE = "Your signer could not confirm the change labels you reviewed. Nothing was signed. " +
+        "Change detection has been turned off; turn it on again in Settings."
 
     const val NOT_READY = "Zigner's signing component could not start. Reinstall the app."
 
@@ -24,6 +29,8 @@ internal object NativeErrors {
         POLICY -> "This request failed Zigner's safety checks. Nothing was signed."
         DIGEST -> "This request does not match the one you reviewed. Nothing was signed."
         ACCOUNT -> "This account is not available in Zigner."
+        REVIEW -> REVIEW_MESSAGE
+        VIEWKEYS -> "Change detection data could not be read and was removed. Unlock again."
         INTERRUPTED -> OperationGate.INTERRUPTED_MESSAGE
         else -> "Zigner could not finish. Nothing was signed or exported."
     }

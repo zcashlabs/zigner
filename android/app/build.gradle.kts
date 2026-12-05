@@ -40,7 +40,7 @@ if (selfTestRustFlags || vaultSelfTest) {
     }
 }
 // The native interface version Kotlin accepts (rust/src/native_signer.rs).
-val nativeAbi = 1
+val nativeAbi = 2
 val nativeSelfTestFlag = 0x100
 
 android {

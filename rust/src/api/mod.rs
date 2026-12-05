@@ -9,11 +9,14 @@ mod binding_allowlist {
         "simple__create_demo_signature",
         "simple__init_app",
         "simple__inspect_demo_request",
+        "vizor__clear_review_session",
         "vizor__inspect_vizor_batch",
         "vizor__receive_vizor_ur_part",
         "vizor__reset_vizor_scan",
     ];
+    // In the generator's declaration order.
     const DART: &[&str] = &[
+        "crateApiVizorClearReviewSession",
         "crateApiSimpleCreateDemoSignature",
         "crateApiSimpleInitApp",
         "crateApiSimpleInspectDemoRequest",
@@ -33,6 +36,12 @@ mod binding_allowlist {
         "signVizor",
         "sign_vizor",
         "SignedBatch",
+        // The viewing keys stay in Rust; Dart receives labels only.
+        "view_key",
+        "ViewKey",
+        "viewKey",
+        "ivk",
+        "Ivk",
     ];
 
     fn section<'a>(text: &'a str, start: &str) -> &'a str {

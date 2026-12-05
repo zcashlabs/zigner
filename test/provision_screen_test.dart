@@ -25,7 +25,7 @@ void main() {
       },
   ];
   late List<MethodCall> calls;
-  late bool completed, cancelAuthentication, rejectImport;
+  late bool completed, cancelAuthentication, rejectImport, detectionPending;
   late int verified;
   Completer<void>? importGate;
   Completer<void>? authGate;
@@ -34,6 +34,7 @@ void main() {
     completed = false;
     cancelAuthentication = false;
     rejectImport = false;
+    detectionPending = false;
     verified = 0;
     importGate = null;
     authGate = null;
@@ -82,6 +83,7 @@ void main() {
             case 'save':
             case 'unlock':
             case 'erase':
+            case 'sealViewKeys':
               await authGate?.future;
               if (cancelAuthentication) {
                 throw PlatformException(
@@ -89,7 +91,9 @@ void main() {
                   message: 'Authentication cancelled.',
                 );
               }
-              return null;
+              return call.method == 'save' && detectionPending
+                  ? {'changeDetection': 'pending'}
+                  : null;
             default:
               return null;
           }
@@ -283,22 +287,19 @@ void main() {
       expect(find.text('Your signer\nis ready.'), findsOneWidget);
     },
   );
-  vaultTest(
-    'unavailable hardware blocks setup',
-    (tester) async {
-      await show(
-        tester,
-        status: const VaultStatus(
-          hasSigner: false,
-          ready: false,
-          protection: 'unavailable',
-          error: 'Set a device PIN first.',
-        ),
-      );
-      expect(find.text('Create a new signer'), findsNothing);
-      expect(find.text('Set a device PIN first.'), findsOneWidget);
-    },
-  );
+  vaultTest('unavailable hardware blocks setup', (tester) async {
+    await show(
+      tester,
+      status: const VaultStatus(
+        hasSigner: false,
+        ready: false,
+        protection: 'unavailable',
+        error: 'Set a device PIN first.',
+      ),
+    );
+    expect(find.text('Create a new signer'), findsNothing);
+    expect(find.text('Set a device PIN first.'), findsOneWidget);
+  });
   vaultTest('background abandons recovery words and unsaved draft', (
     tester,
   ) async {
@@ -325,6 +326,61 @@ void main() {
     await tap(tester, 'Unlock to protect');
     await tap(tester, 'I’ll do this later');
     expect(completed, true);
+  });
+  Future<void> reachDetectStep(WidgetTester tester) async {
+    detectionPending = true;
+    await show(tester);
+    await enterImport(tester);
+    await tap(tester, 'Continue without passphrase');
+    await tap(tester, 'Unlock to protect');
+    expect(find.text('One more unlock.'), findsOneWidget);
+  }
+
+  vaultTest(
+    'without a pending key, saving goes straight to ready, detection off',
+    (tester) async {
+      await show(tester);
+      await enterImport(tester);
+      await tap(tester, 'Continue without passphrase');
+      await tap(tester, 'Unlock to protect');
+      expect(find.text('Your signer\nis ready.'), findsOneWidget);
+      expect(find.text('Change detection off'), findsOneWidget);
+      expect(calls.any((c) => c.method == 'sealViewKeys'), false);
+    },
+  );
+  vaultTest('the seal step turns change detection on', (tester) async {
+    await reachDetectStep(tester);
+    await tap(tester, 'Unlock to finish');
+    expect(calls.where((c) => c.method == 'sealViewKeys'), hasLength(1));
+    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(find.text('Change detection on'), findsOneWidget);
+  });
+  vaultTest('cancelling the seal step keeps both choices', (tester) async {
+    await reachDetectStep(tester);
+    cancelAuthentication = true;
+    await tap(tester, 'Unlock to finish');
+    expect(find.text(detectionNotOnYet), findsOneWidget);
+    expect(find.text('Unlock to finish'), findsOneWidget);
+    expect(find.text('Skip for now'), findsOneWidget);
+    cancelAuthentication = false;
+    await tap(tester, 'Unlock to finish');
+    expect(find.text('Change detection on'), findsOneWidget);
+  });
+  vaultTest('skipping discards the pending keys and reaches ready, off', (
+    tester,
+  ) async {
+    await reachDetectStep(tester);
+    await tap(tester, 'Skip for now');
+    expect(calls.last.method, 'discardDraft');
+    expect(find.text('Change detection off'), findsOneWidget);
+    expect(calls.any((c) => c.method == 'sealViewKeys'), false);
+  });
+  vaultTest('leaving at the seal step keeps the saved signer', (tester) async {
+    await reachDetectStep(tester);
+    background(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(find.text('Change detection off'), findsOneWidget);
   });
   vaultTest('background during failed validation clears input before reuse', (
     tester,
@@ -409,7 +465,7 @@ void main() {
       await tap(tester, 'Unlock to open signer');
       authGate = Completer<void>();
       cancelAuthentication = true;
-      final cancelled = const SeedVault().unlock().catchError((Object _) {});
+      final cancelled = const SeedVault().unlock().catchError((Object _) => false);
       await tester.pump();
       background(tester);
       await tester.pump();

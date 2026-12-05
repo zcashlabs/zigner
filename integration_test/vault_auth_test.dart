@@ -89,19 +89,56 @@ void main() {
       'SELF_TEST_SAVE_PROMPT: authenticate on the Pixel to save the isolated public test vector.',
     );
     await until(
-      () => find.text('Your signer\nis ready.').evaluate().isNotEmpty,
+      () => find.text('One more unlock.').evaluate().isNotEmpty,
       'Saving the signer',
     );
+    // ignore: avoid_print
+    print(
+      'SELF_TEST_SEAL_PROMPT: authenticate again to seal the change-detection keys.',
+    );
+    await tester.tap(find.text('Unlock to finish'));
+    await until(
+      () => find.text('Your signer\nis ready.').evaluate().isNotEmpty,
+      'Sealing the change-detection keys',
+    );
+    expect(find.text('Change detection on'), findsOneWidget);
     final saved = await const SeedVault().status();
     expect(saved.hasSigner, true);
+    expect(saved.changeDetection, true);
     expect(
       saved.backupChecked,
       false,
     ); // Import is not a paper-backup verification.
     // ignore: avoid_print
     print(
-      'SELF_TEST_SAVE_PASSED: ${saved.protection}. Two more prompts verify export and signing.',
+      'SELF_TEST_SAVE_PASSED: ${saved.protection}. Three more prompts verify export, signing and unlock.',
     );
+    final cbor = Uint8List.fromList([
+      for (var i = 0; i < signBatchFixtureHex.length; i += 2)
+        int.parse(signBatchFixtureHex.substring(i, i + 2), radix: 16),
+    ]);
+    // The keys loaded over JNI at the end of setup label this FRB review,
+    // before any unlock.
+    void expectLabelled(BatchReview review) {
+      expect(review.labelled, true);
+      expect(review.sentTotalZat, BigInt.from(250000));
+      expect(review.changeTotalZat, BigInt.from(740000));
+      expect(review.ownAddressTotalZat, BigInt.zero);
+      expect(review.feeZat, BigInt.from(10000));
+      expect(review.outputs.map((o) => o.kind), [
+        OutputKind.sentToOthers,
+        OutputKind.change,
+      ]);
+    }
+
+    final review = inspectVizorBatch(cbor: cbor);
+    // ignore: avoid_print
+    print(
+      'SELF_TEST_REVIEW: labelled=${review.labelled} sent=${review.sentTotalZat} change=${review.changeTotalZat} fee=${review.feeZat}',
+    );
+    expectLabelled(review);
+    expect(review.outputs, hasLength(2));
+    expect(review.hiddenZeroValueOutputs, 0);
     Future<T> authenticated<T>(Future<T> Function() call, String phase) async {
       T? value;
       Object? error;
@@ -135,24 +172,45 @@ void main() {
       'SELF_TEST_EXPORT_PASSED: the JNI export matches the golden UR parts.',
     );
 
-    final cbor = Uint8List.fromList([
-      for (var i = 0; i < signBatchFixtureHex.length; i += 2)
-        int.parse(signBatchFixtureHex.substring(i, i + 2), radix: 16),
-    ]);
-    final review = inspectVizorBatch(cbor: cbor);
-    expect(review.feeZat, BigInt.from(10000));
-    expect(review.outputs, hasLength(2));
-    expect(review.hiddenZeroValueOutputs, 0);
     // ignore: avoid_print
     print('SELF_TEST_SIGN_PROMPT: authenticate to sign the fixture batch.');
     final signed = await authenticated(
-      () => const SeedVault().signBatch(cbor, review.requestDigest),
+      () => const SeedVault().signBatch(
+        cbor,
+        review.requestDigest,
+        review.reviewDigest,
+      ),
       'Signing the fixture batch',
     );
     expect(signed.requestIdHex, signBatchFixtureRequestIdHex);
     expect(signed.signatureCount, 1);
     expect(signed.urParts, isNotEmpty);
     // ignore: avoid_print
-    print('SELF_TEST_SIGN_PASSED: the JNI signer signed the fixture batch.');
+    print(
+      'SELF_TEST_SIGN_PASSED: the JNI signer confirmed the labels and signed the fixture batch.',
+    );
+
+    // Locking wipes the keys: the same request is now unlabelled.
+    clearReviewSession();
+    final locked = inspectVizorBatch(cbor: cbor);
+    expect(locked.labelled, false);
+    expect(locked.outputs.map((o) => o.kind).toSet(), {OutputKind.unlabelled});
+    expect(locked.reviewDigest, isNot(review.reviewDigest));
+    // ignore: avoid_print
+    print(
+      'SELF_TEST_UNLOCK_PROMPT: authenticate to unlock with the view-only key.',
+    );
+    final on = await authenticated(
+      () => const SeedVault().unlock(),
+      'Unlocking with the view-only key',
+    );
+    expect(on, true);
+    final relabelled = inspectVizorBatch(cbor: cbor);
+    expectLabelled(relabelled);
+    expect(relabelled.reviewDigest, review.reviewDigest);
+    // ignore: avoid_print
+    print(
+      'SELF_TEST_UNLOCK_PASSED: unlock loaded the view-only keys without the seed.',
+    );
   });
 }

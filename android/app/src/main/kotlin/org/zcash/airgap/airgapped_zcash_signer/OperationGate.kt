@@ -223,8 +223,14 @@ internal class OperationGate(
     }
 
     companion object {
-        val EXPORT_SIGN = setOf("exportAccount", "signBatch")
-        val AUTHENTICATED = setOf("save", "unlock", "practiceBackup", "erase", "exportAccount", "signBatch")
+        /**
+         * The seed operations: their prompt authorizes a decryption whose
+         * plaintext goes straight to Rust, so they run only in the foreground,
+         * within a deadline, through [SeedWorker].
+         */
+        val EXPORT_SIGN = setOf("exportAccount", "signBatch", "prepareViewKeys")
+        val AUTHENTICATED = setOf("save", "unlock", "practiceBackup", "erase", "exportAccount", "signBatch",
+            "prepareViewKeys", "sealViewKeys")
         const val OPERATION_BUDGET_MILLIS = 150_000L
         const val PARK_MILLIS = 15_000L
         const val RETURN_TO_ZIGNER = "Return to Zigner before unlocking your signer."
@@ -234,28 +240,45 @@ internal class OperationGate(
 }
 
 /** A validated signing request: non-secret, fully allocated before the prompt. */
-internal class SignRequest(val cbor: ByteArray, val digest: ByteArray)
+internal class SignRequest(val cbor: ByteArray, val digest: ByteArray, val reviewDigest: ByteArray)
+
+/** What a seed operation does with the decrypted payload. */
+internal sealed class SeedJob {
+    object Export : SeedJob()
+    class Sign(val request: SignRequest) : SeedJob()
+    /**
+     * Derives the viewing keys for repair. They go to [keep], never into the
+     * reply: the operation replies `true`.
+     */
+    class DeriveViewKeys(val keep: (ByteArray) -> Unit) : SeedJob()
+}
 
 /**
- * The single worker path for export and signing: decrypt, then hand the
- * plaintext straight to Rust. Admission is checked before decrypting and
- * again before the JNI call.
+ * The single worker path for the seed operations (export, signing and the
+ * change-detection repair): decrypt, then hand the plaintext straight to
+ * Rust. Admission is checked before decrypting and again before the JNI call.
  */
-internal class ExportSignWorker(
+internal class SeedWorker(
     private val decrypt: (authorized: Any, ciphertext: ByteArray) -> ByteArray,
     private val native: NativeSignerApi,
     private val clock: () -> Long,
     private val failureMessage: (Throwable) -> String,
 ) {
-    fun run(op: Operation, authorized: Any, ciphertext: ByteArray, request: SignRequest?): Outcome {
+    fun run(op: Operation, authorized: Any, ciphertext: ByteArray, job: SeedJob): Outcome {
         var plaintext: ByteArray? = null
         return try {
             if (!op.admissible(clock())) throw Interrupted()
             plaintext = decrypt(authorized, ciphertext)
             if (!op.admissible(clock())) throw Interrupted()
-            Outcome.Success(
-                if (request == null) NativeResults.parts(native.exportAccount(plaintext, 0))
-                else NativeResults.signed(native.signBatch(plaintext, request.cbor, request.digest, 0)))
+            Outcome.Success(when (job) {
+                SeedJob.Export -> NativeResults.parts(native.exportAccount(plaintext, 0))
+                is SeedJob.Sign -> NativeResults.signed(native.signBatch(
+                    plaintext, job.request.cbor, job.request.digest, job.request.reviewDigest, 0))
+                is SeedJob.DeriveViewKeys -> {
+                    job.keep(NativeResults.viewKeys(native.deriveViewKeys(plaintext, 0)))
+                    true
+                }
+            })
         } catch (_: Interrupted) {
             Outcome.Interrupted
         } catch (error: Throwable) {

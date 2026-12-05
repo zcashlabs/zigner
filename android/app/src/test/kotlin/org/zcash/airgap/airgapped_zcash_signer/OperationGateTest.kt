@@ -129,8 +129,8 @@ class OperationGateTest {
         h.now += OperationGate.OPERATION_BUDGET_MILLIS + 1
         var decrypts = 0
         var natives = 0
-        val worker = ExportSignWorker({ _, c -> decrypts++; c }, CountingNative { natives++ }, { h.now }, { "failed" })
-        val outcome = worker.run(op, "cipher", ByteArray(4), null)
+        val worker = SeedWorker({ _, c -> decrypts++; c }, CountingNative { natives++ }, { h.now }, { "failed" })
+        val outcome = worker.run(op, "cipher", ByteArray(4), SeedJob.Export)
         assertSame(Outcome.Interrupted, outcome)
         assertEquals(0, decrypts)
         assertEquals(0, natives)
@@ -378,9 +378,12 @@ class OperationGateTest {
 }
 
 internal class CountingNative(private val onCall: () -> Unit) : NativeSignerApi {
-    override fun abiVersion() = 1
+    override fun abiVersion() = 2
     override fun exportAccount(payload: ByteArray, account: Int): Array<String?> { onCall(); return arrayOf("UR:X/1") }
-    override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, account: Int): Array<String?> {
+    override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, reviewDigest: ByteArray, account: Int): Array<String?> {
         onCall(); return arrayOf("ab", "1", "UR:X/1")
     }
+    override fun deriveViewKeys(payload: ByteArray, account: Int): ByteArray { onCall(); return ByteArray(ViewKeyEnvelope.KEYS_BYTES) { 7 } }
+    override fun loadViewKeys(blob: ByteArray) { onCall(); blob.fill(0) }
+    override fun clearViewKeys() {}
 }

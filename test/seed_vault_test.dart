@@ -55,7 +55,11 @@ void main() {
       final parts = await const SeedVault().exportAccount();
       expect(parts, ['UR:ZCASH-ACCOUNTS/1-1/AB']);
       final cbor = Uint8List.fromList([1, 2, 3]);
-      final signed = await const SeedVault().signBatch(cbor, 'f' * 64);
+      final signed = await const SeedVault().signBatch(
+        cbor,
+        'f' * 64,
+        'e' * 64,
+      );
       expect(signed.requestIdHex, 'ab');
       expect(signed.signatureCount, 2);
       expect(signed.urParts, ['UR:ZCASH-BATCH-SIG-RESULT/1-1/CD']);
@@ -63,6 +67,7 @@ void main() {
       expect(sign.method, 'signBatch');
       expect(sign.arguments['cbor'], cbor);
       expect(sign.arguments['requestDigest'], 'f' * 64);
+      expect(sign.arguments['reviewDigest'], 'e' * 64);
       expect(sign.arguments['opId'], isA<int>());
       expect(calls.map((c) => c.method), isNot(contains('readSeed')));
     },
@@ -120,7 +125,7 @@ void main() {
       'practiceBackup': await vault.practiceBackup(),
       'inspectPhrase': await vault.inspectPhrase('abandon'),
       'exportAccount': await vault.exportAccount(),
-      'signBatch': await vault.signBatch(Uint8List(1), 'f' * 64),
+      'signBatch': await vault.signBatch(Uint8List(1), 'f' * 64, 'e' * 64),
     };
     bool holdsBytes(Object? value) => switch (value) {
       TypedData() => true,
@@ -155,10 +160,46 @@ void main() {
     };
     await expectLater(vault.exportAccount(), throwsA(isA<TypeError>()));
     await expectLater(
-      vault.signBatch(Uint8List(1), 'f' * 64),
+      vault.signBatch(Uint8List(1), 'f' * 64, 'e' * 64),
       throwsA(isA<TypeError>()),
     );
     await expectLater(vault.practiceBackup(), throwsA(isA<TypeError>()));
+  });
+
+  test('change detection replies carry only flags', () async {
+    const vault = SeedVault();
+    handler = (call) async => switch (call.method) {
+      'save' => {'changeDetection': 'pending'},
+      'unlock' => {'changeDetection': true},
+      'status' => {
+        'hasSigner': true,
+        'ready': true,
+        'protection': 'tee',
+        'changeDetection': true,
+      },
+      _ => null,
+    };
+    expect(await vault.save(), isTrue);
+    expect(await vault.unlock(), isTrue);
+    expect((await vault.status()).changeDetection, isTrue);
+    handler = (call) async => switch (call.method) {
+      'save' => {'changeDetection': 'unavailable'},
+      'unlock' => {'changeDetection': false},
+      'status' => {'hasSigner': true, 'ready': true, 'protection': 'tee'},
+      _ => null,
+    };
+    expect(await vault.save(), isFalse);
+    expect(await vault.unlock(), isFalse);
+    expect((await vault.status()).changeDetection, isFalse);
+    await vault.sealViewKeys();
+    await vault.prepareViewKeys();
+    final repair = calls.where(
+      (c) => c.method == 'sealViewKeys' || c.method == 'prepareViewKeys',
+    );
+    expect(repair, hasLength(2));
+    for (final call in repair) {
+      expect((call.arguments as Map).keys, ['opId']);
+    }
   });
 
   test('a stale authorizationEnded signal changes nothing', () async {
@@ -197,9 +238,24 @@ void main() {
   );
 
   group('vault gate', () {
-    Future<void> unlockedGate(WidgetTester tester) async {
+    late int wipes;
+    setUp(() {
+      wipes = 0;
+      wipeReviewSession = () => wipes++;
+    });
+
+    Future<void> unlockedGate(
+      WidgetTester tester, {
+      bool changeDetection = false,
+    }) async {
       handler = (call) async => switch (call.method) {
-        'status' => {'hasSigner': true, 'ready': true, 'protection': 'tee'},
+        'status' => {
+          'hasSigner': true,
+          'ready': true,
+          'protection': 'tee',
+          'changeDetection': true,
+        },
+        'unlock' => {'changeDetection': changeDetection},
         _ => null,
       };
       await tester.pumpWidget(const MaterialApp(home: VaultGate()));
@@ -288,6 +344,25 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Unlock to open signer'), findsOneWidget);
+    });
+
+    testWidgets('locking wipes the session keys first', (tester) async {
+      await unlockedGate(tester, changeDetection: true);
+      expect(find.text('Change detection on'), findsOneWidget);
+      expect(wipes, 0);
+      background(tester);
+      resume(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(wipes, 1);
+    });
+
+    testWidgets('the unlock result, not the stored file, sets the chip', (
+      tester,
+    ) async {
+      // The file was stored but unlock fell back (damaged): detection is off.
+      await unlockedGate(tester);
+      expect(find.text('Change detection off'), findsOneWidget);
     });
   });
 }

@@ -39,9 +39,16 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => ReviewScreen(review: review, cbor: cbor),
+          builder: (_) => ReviewScreen(
+            review: review,
+            cbor: cbor,
+            changeDetectionStored: _status.changeDetection,
+            onTurnOn: _turnOnChangeDetection,
+          ),
         ),
       );
+      // Signing may have turned change detection off.
+      await _refreshStatus();
     } catch (e) {
       if (!mounted) return;
       await Navigator.of(context).push<void>(
@@ -52,17 +59,29 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _refreshStatus() async {
+    final status = await const SeedVault().status();
+    if (mounted) setState(() => _status = status);
+  }
+
+  Future<void> _turnOnChangeDetection() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const ChangeDetectionScreen()),
+    );
+    await _refreshStatus();
+  }
+
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            SettingsScreen(onLock: widget.onLock, onErased: widget.onErased),
+        builder: (_) => SettingsScreen(
+          onLock: widget.onLock,
+          onErased: widget.onErased,
+          changeDetection: _status.changeDetection,
+        ),
       ),
     );
-    if (mounted) {
-      final status = await const SeedVault().status();
-      if (mounted) setState(() => _status = status);
-    }
+    if (mounted) await _refreshStatus();
   }
 
   @override
@@ -181,6 +200,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 : Icons.edit_note_rounded,
             _status.backupChecked ? 'Backup checked' : 'Backup not checked',
             warning: !_status.backupChecked,
+          ),
+          _chip(
+            Icons.call_split_rounded,
+            _status.changeDetection
+                ? 'Change detection on'
+                : 'Change detection off',
+            warning: !_status.changeDetection,
           ),
         ],
       ),
