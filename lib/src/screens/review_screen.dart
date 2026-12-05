@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -5,12 +7,26 @@ import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
 import '../util/zec_format.dart';
+import 'home_screen.dart' show RequestRejectedScreen;
 import 'signature_screen.dart';
 
 class ReviewScreen extends StatefulWidget {
-  const ReviewScreen({super.key, required this.review, required this.cbor});
+  const ReviewScreen({
+    super.key,
+    required this.review,
+    required this.cbor,
+    this.changeDetectionStored = false,
+    this.onTurnOn,
+  });
   final BatchReview review;
   final Uint8List cbor;
+
+  /// Whether the phone stores change-detection keys. With an unlabelled
+  /// review it means the session's keys were wiped, not that detection is off.
+  final bool changeDetectionStored;
+
+  /// Opens the repair flow from the unlabelled review's notice.
+  final VoidCallback? onTurnOn;
   @override
   State<ReviewScreen> createState() => _ReviewScreenState();
 }
@@ -20,6 +36,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
   @override
   Widget build(BuildContext context) {
     final review = widget.review;
+    final labels = outputLabels(review.outputs, review.transactionCount);
+    final indexed = [
+      for (final (i, o) in review.outputs.indexed) (labels[i], o),
+    ];
+    List<(String, ReviewedOutput)> ofKind(OutputKind kind) => [
+      for (final e in indexed)
+        if (e.$2.kind == kind) e,
+    ];
     return SignerPage(
       onBack: () => Navigator.pop(context),
       title: 'Take a moment.\nCheck the request.',
@@ -42,41 +66,69 @@ class _ReviewScreenState extends State<ReviewScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'VISIBLE OUTPUTS',
-                style: TextStyle(fontSize: 11, letterSpacing: 1.3),
+              Text(
+                summaryHeading(review),
+                style: const TextStyle(fontSize: 11, letterSpacing: 1.3),
               ),
               const SizedBox(height: 10),
               Text(
-                formatZec(review.visibleOutputTotalZat),
+                formatZec(headlineZat(review)),
                 style: Theme.of(context).textTheme.displaySmall
                     ?.copyWith(color: SignerColors.mint),
               ),
               const SizedBox(height: 14),
               _amountLine(feeLabel(review.transactionCount), review.feeZat),
+              if (review.labelled) ...[
+                const SizedBox(height: 6),
+                _amountLine('Change back to you', review.changeTotalZat),
+                if (review.ownAddressTotalZat > BigInt.zero) ...[
+                  const SizedBox(height: 6),
+                  _amountLine(
+                    'To your own addresses',
+                    review.ownAddressTotalZat,
+                  ),
+                ],
+              ],
               const SizedBox(height: 6),
               Text(
                 '${review.transactionCount} transaction${review.transactionCount == 1 ? '' : 's'} · Testnet',
                 style: const TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Requests with transparent or Sapling outputs are refused, so every output that moves funds is listed below. This total may include your change. The fee is paid on top of it.',
-                style: TextStyle(fontSize: 13, height: 1.55),
+              Text(
+                summaryBody(review),
+                style: const TextStyle(fontSize: 13, height: 1.55),
               ),
             ],
           ),
         ),
         const SizedBox(height: 20),
-        for (final (index, label) in outputLabels(
-          review.outputs,
-          review.transactionCount,
-        ).indexed) ...[
-          SignerCard(child: _output(label, review.outputs[index])),
-          const SizedBox(height: 12),
+        if (review.labelled) ...[
+          ..._section('Sent to others', null, ofKind(OutputKind.sentToOthers)),
+          ..._section(
+            'To your own addresses',
+            'These addresses belong to this signer’s account.',
+            ofKind(OutputKind.ownAddress),
+          ),
+          ..._section(
+            'Change',
+            'Returns to this account’s change key.',
+            ofKind(OutputKind.change),
+          ),
+        ] else ...[
+          _unlabelledNotice(),
+          const SizedBox(height: 16),
+          for (final (label, output) in indexed) ...[
+            SignerCard(child: _output(label, output)),
+            const SizedBox(height: 12),
+          ],
         ],
         if (review.hiddenZeroValueOutputs > 0) ...[
           QuietNotice(hiddenOutputsNotice(review.hiddenZeroValueOutputs)),
+          const SizedBox(height: 12),
+        ],
+        if (review.labelled) ...[
+          const QuietNotice(otherWalletNote),
           const SizedBox(height: 12),
         ],
         SignerCard(
@@ -104,14 +156,65 @@ class _ReviewScreenState extends State<ReviewScreen> {
           controlAffinity: ListTileControlAffinity.leading,
           value: _confirmed,
           onChanged: (v) => setState(() => _confirmed = v ?? false),
-          title: const Text(
-            'I checked each output, its address and the fee.',
-            style: TextStyle(fontSize: 14),
+          title: Text(
+            confirmationLabel(review),
+            style: const TextStyle(fontSize: 14),
           ),
         ),
       ],
     );
   }
+
+  Widget _unlabelledNotice() {
+    final wiped = widget.changeDetectionStored;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      decoration: BoxDecoration(
+        color: SignerColors.goldSoft,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.info_outline, size: 20, color: SignerColors.gold),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              wiped ? sessionWipedNotice : detectionOffNotice,
+              style: const TextStyle(fontSize: 13, height: 1.5),
+            ),
+          ),
+          if (!wiped && widget.onTurnOn != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onTurnOn!();
+              },
+              child: const Text('Turn it on'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _section(
+    String title,
+    String? caption,
+    List<(String, ReviewedOutput)> outputs,
+  ) => outputs.isEmpty
+      ? const []
+      : [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          if (caption != null) ...[
+            const SizedBox(height: 4),
+            Text(caption, style: const TextStyle(fontSize: 13)),
+          ],
+          const SizedBox(height: 10),
+          for (final (label, output) in outputs) ...[
+            SignerCard(child: _output(label, output)),
+            const SizedBox(height: 12),
+          ],
+          const SizedBox(height: 8),
+        ];
 
   Widget _output(String label, ReviewedOutput output) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -187,6 +290,45 @@ List<String> outputLabels(List<ReviewedOutput> outputs, int transactionCount) {
 String feeLabel(int transactionCount) =>
     transactionCount > 1 ? 'Network fee (all transactions)' : 'Network fee';
 
+/// The summary card's heading.
+@visibleForTesting
+String summaryHeading(BatchReview review) => !review.labelled
+    ? 'ALL OUTPUTS · NOT LABELLED'
+    : review.sentTotalZat > BigInt.zero
+    ? 'YOU SEND'
+    : review.highFee
+    // Never reassure when the fee itself is the cost.
+    ? 'YOU SEND NOTHING · YOU PAY A HIGH FEE'
+    : 'NOTHING LEAVES YOUR ACCOUNT';
+
+/// The amount in the summary: what leaves the account when labelled, every
+/// visible output otherwise.
+@visibleForTesting
+BigInt headlineZat(BatchReview review) => !review.labelled
+    ? review.visibleOutputTotalZat
+    : review.sentTotalZat == BigInt.zero && review.highFee
+    ? review.feeZat
+    : review.sentTotalZat;
+
+@visibleForTesting
+String summaryBody(BatchReview review) => !review.labelled
+    ? 'Change detection is off, so Zigner cannot tell your change from money you send. This total may include your change. Check each address yourself.'
+    : review.sentTotalZat > BigInt.zero
+    ? 'Zigner checked every address against this signer’s own keys. Only the amount above goes to someone else.'
+    : review.highFee
+    ? 'No output pays anyone else, but the amount above leaves your account as the network fee. It is unusually high.'
+    : 'This request only moves funds between your own addresses and pays the fee.';
+
+@visibleForTesting
+String confirmationLabel(BatchReview review) => review.labelled
+    ? 'I checked the amount sent, each recipient and the fee.'
+    : 'I checked each output and understand that change is not labelled.';
+
+const detectionOffNotice = 'Change detection is off on this phone.';
+const sessionWipedNotice = 'Lock and unlock Zigner to label your change.';
+const otherWalletNote =
+    'An address that is yours in another wallet or another account is shown as sent.';
+
 @visibleForTesting
 String hiddenOutputsNotice(int count) => count == 1
     ? '1 zero-value output is hidden. It moves no funds.'
@@ -229,6 +371,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
       final signature = await const SeedVault().signBatch(
         widget.cbor,
         widget.review.requestDigest,
+        widget.review.reviewDigest,
       );
       if (!mounted) return;
       Navigator.pushReplacement<void, void>(
@@ -238,9 +381,21 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
         ),
       );
     } catch (e) {
-      if (mounted) {
-        setState(() => _error = vaultErrorMessage(e));
+      if (!mounted) return;
+      final message = vaultErrorMessage(e);
+      if (message == reviewLabelsRefused) {
+        // The labels on the review were wrong: never return to it.
+        final navigator = Navigator.of(context)..popUntil((r) => r.isFirst);
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute(
+              builder: (_) => RequestRejectedScreen(reason: message),
+            ),
+          ),
+        );
+        return;
       }
+      setState(() => _error = message);
     } finally {
       if (mounted) setState(() => _signing = false);
     }
@@ -282,13 +437,13 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'VISIBLE OUTPUTS',
-                style: TextStyle(fontSize: 11, letterSpacing: 1),
+              Text(
+                summaryHeading(widget.review),
+                style: const TextStyle(fontSize: 11, letterSpacing: 1),
               ),
               const SizedBox(height: 12),
               Text(
-                formatZec(widget.review.visibleOutputTotalZat),
+                formatZec(headlineZat(widget.review)),
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 12),

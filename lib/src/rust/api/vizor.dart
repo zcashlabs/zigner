@@ -7,9 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `decode_batch`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ScanSession`, `SignedBatch`, `SpendPlan`, `VerifiedOutput`, `VerifiedTransaction`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `classes`, `decode_batch`, `derive_view_keys_from_payload`, `derive_view_keys_with`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `fee_is_high`, `label`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `review_digest`, `review_unlabelled`, `review_with`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`, `within_money_supply`, `zip317_conventional_fee`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ReviewedRequest`, `Reviewed`, `ScanSession`, `SignedBatch`, `SpendPlan`, `TransactionRecipients`, `VerifiedOutput`, `VerifiedTransaction`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 void resetVizorScan() => RustLib.instance.api.crateApiVizorResetVizorScan();
 
@@ -18,6 +18,11 @@ UrScanProgress receiveVizorUrPart({required String part_}) =>
 
 BatchReview inspectVizorBatch({required List<int> cbor}) =>
     RustLib.instance.api.crateApiVizorInspectVizorBatch(cbor: cbor);
+
+/// Wipes the viewing keys of the unlocked session. Dart calls this first
+/// whenever it locks; Android also calls it when Zigner stops.
+void clearReviewSession() =>
+    RustLib.instance.api.crateApiVizorClearReviewSession();
 
 class BatchReview {
   final String requestIdHex;
@@ -37,8 +42,31 @@ class BatchReview {
   /// Zero-value outputs (padding and self-paired actions), which move no
   /// funds and are not listed.
   final int hiddenZeroValueOutputs;
+
+  /// Whether every output was labelled with this signer's viewing keys.
+  /// When false, every kind is `Unlabelled` and the three totals below are 0.
+  final bool labelled;
+
+  /// What leaves the account (labelled reviews only).
+  final BigInt sentTotalZat;
+
+  /// What goes to the account's own external addresses (labelled only).
+  final BigInt ownAddressTotalZat;
+
+  /// What returns as change (labelled only).
+  final BigInt changeTotalZat;
+
+  /// SHA-256 of the request bytes.
   final String requestDigest;
+
+  /// Commits to the request and to every label shown (see [`review_digest`]).
+  /// Signing refuses unless the seed's own keys give this same digest.
+  final String reviewDigest;
   final List<String> warnings;
+
+  /// The fee is more than twice the ZIP-317 conventional fee for these
+  /// transactions. A warning says so too.
+  final bool highFee;
 
   const BatchReview({
     required this.requestIdHex,
@@ -49,8 +77,14 @@ class BatchReview {
     required this.feeZat,
     required this.outputs,
     required this.hiddenZeroValueOutputs,
+    required this.labelled,
+    required this.sentTotalZat,
+    required this.ownAddressTotalZat,
+    required this.changeTotalZat,
     required this.requestDigest,
+    required this.reviewDigest,
     required this.warnings,
+    required this.highFee,
   });
 
   @override
@@ -63,8 +97,14 @@ class BatchReview {
       feeZat.hashCode ^
       outputs.hashCode ^
       hiddenZeroValueOutputs.hashCode ^
+      labelled.hashCode ^
+      sentTotalZat.hashCode ^
+      ownAddressTotalZat.hashCode ^
+      changeTotalZat.hashCode ^
       requestDigest.hashCode ^
-      warnings.hashCode;
+      reviewDigest.hashCode ^
+      warnings.hashCode ^
+      highFee.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -79,8 +119,29 @@ class BatchReview {
           feeZat == other.feeZat &&
           outputs == other.outputs &&
           hiddenZeroValueOutputs == other.hiddenZeroValueOutputs &&
+          labelled == other.labelled &&
+          sentTotalZat == other.sentTotalZat &&
+          ownAddressTotalZat == other.ownAddressTotalZat &&
+          changeTotalZat == other.changeTotalZat &&
           requestDigest == other.requestDigest &&
-          warnings == other.warnings;
+          reviewDigest == other.reviewDigest &&
+          warnings == other.warnings &&
+          highFee == other.highFee;
+}
+
+/// Who an output pays, judged only with keys derived from Zigner's own seed.
+enum OutputKind {
+  /// Not an address of this signer's account: the money leaves it.
+  sentToOthers,
+
+  /// One of this account's own (external) addresses.
+  ownAddress,
+
+  /// This account's change address.
+  change,
+
+  /// Change detection is off: no label could be backed by a key.
+  unlabelled,
 }
 
 /// One output that moves funds, verified against its commitments.
@@ -92,12 +153,14 @@ class ReviewedOutput {
   final bool ironwood;
   final BigInt valueZat;
   final String address;
+  final OutputKind kind;
 
   const ReviewedOutput({
     required this.transaction,
     required this.ironwood,
     required this.valueZat,
     required this.address,
+    required this.kind,
   });
 
   @override
@@ -105,7 +168,8 @@ class ReviewedOutput {
       transaction.hashCode ^
       ironwood.hashCode ^
       valueZat.hashCode ^
-      address.hashCode;
+      address.hashCode ^
+      kind.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -115,7 +179,8 @@ class ReviewedOutput {
           transaction == other.transaction &&
           ironwood == other.ironwood &&
           valueZat == other.valueZat &&
-          address == other.address;
+          address == other.address &&
+          kind == other.kind;
 }
 
 class UrScanProgress {

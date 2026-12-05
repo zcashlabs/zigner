@@ -166,7 +166,8 @@ if grep -qxF "$signer -> $signer:" "$mapping_dir/mapping.txt" 2>/dev/null; then
   ok "R8: NativeSigner keeps its name"
 else fail "R8: NativeSigner was renamed or removed"; fi
 for native in "int abiVersion()" "java.lang.String[] exportAccount(byte[],int)" \
-  "java.lang.String[] signBatch(byte[],byte[],byte[],int)"; do
+  "java.lang.String[] signBatch(byte[],byte[],byte[],byte[],int)" \
+  "byte[] deriveViewKeys(byte[],int)" "void loadViewKeys(byte[])" "void clearViewKeys()"; do
   if grep -qxF "$signer: $native" "$mapping_dir/seeds.txt" 2>/dev/null; then ok "R8: kept native $native"
   else fail "R8: native $native is not kept under its own name"; fi
 done

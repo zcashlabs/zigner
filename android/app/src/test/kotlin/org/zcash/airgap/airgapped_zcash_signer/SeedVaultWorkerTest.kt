@@ -19,7 +19,7 @@ class SeedVaultWorkerTest {
     private fun worker(
         afterDecrypt: () -> Unit = {},
         native: NativeSignerApi = CountingNative { natives++ },
-    ) = ExportSignWorker(
+    ) = SeedWorker(
         decrypt = { _, ciphertext ->
             decrypts++
             ciphertext.copyOf().also { plaintexts += it; afterDecrypt() }
@@ -32,7 +32,7 @@ class SeedVaultWorkerTest {
         },
     )
 
-    private val request = SignRequest(byteArrayOf(1), ByteArray(32))
+    private val request = SeedJob.Sign(SignRequest(byteArrayOf(1), ByteArray(32), ByteArray(32)))
 
     @Test fun notAdmissibleBeforeDecryptMeansNoDecrypt() {
         val op = op().also { it.valid.set(false) }
@@ -53,7 +53,7 @@ class SeedVaultWorkerTest {
     @Test fun successReturnsValidatedResultsAndWipesThePlaintext() {
         val signed = worker().run(op(), "c", byteArrayOf(9), request) as Outcome.Success
         assertEquals(mapOf("requestIdHex" to "ab", "signatureCount" to 1, "urParts" to listOf("UR:X/1")), signed.value)
-        val exported = worker().run(op("exportAccount"), "c", byteArrayOf(9), null) as Outcome.Success
+        val exported = worker().run(op("exportAccount"), "c", byteArrayOf(9), SeedJob.Export) as Outcome.Success
         assertEquals(listOf("UR:X/1"), exported.value)
         assertTrue(plaintexts.all { p -> p.all { it == 0.toByte() } })
     }
@@ -65,12 +65,38 @@ class SeedVaultWorkerTest {
             UnsatisfiedLinkError("dlopen failed: secret path") to VaultMessages.GENERIC,
         )) {
             val native = object : NativeSignerApi by CountingNative({}) {
-                override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, account: Int): Array<String?> = throw thrown
+                override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, reviewDigest: ByteArray, account: Int): Array<String?> = throw thrown
             }
             val outcome = worker(native = native).run(op(), "c", byteArrayOf(9), request) as Outcome.Failure
             assertEquals("VAULT_ERROR", outcome.code)
             assertEquals(expected, outcome.message)
         }
+    }
+
+    @Test fun deriveViewKeysKeepsTheKeysAndRepliesOnlyTrue() {
+        var kept: ByteArray? = null
+        val outcome = worker().run(op("prepareViewKeys"), "c", byteArrayOf(9),
+            SeedJob.DeriveViewKeys { kept = it }) as Outcome.Success
+        assertEquals(true, outcome.value)
+        assertEquals(ViewKeyEnvelope.KEYS_BYTES, kept!!.size)
+        assertTrue(plaintexts.single().all { it == 0.toByte() })
+    }
+
+    @Test fun deriveViewKeysWithAWrongLengthFails() {
+        val native = object : NativeSignerApi by CountingNative({}) {
+            override fun deriveViewKeys(payload: ByteArray, account: Int) = ByteArray(10)
+        }
+        var kept: ByteArray? = null
+        val outcome = worker(native = native).run(op("prepareViewKeys"), "c", byteArrayOf(9),
+            SeedJob.DeriveViewKeys { kept = it })
+        assertTrue(outcome is Outcome.Failure)
+        assertNull(kept)
+    }
+
+    @Test fun prepareViewKeysNotAdmissibleBeforeDecryptMeansNoDecrypt() {
+        val op = op("prepareViewKeys").also { it.valid.set(false) }
+        assertSame(Outcome.Interrupted, worker().run(op, "c", byteArrayOf(9), SeedJob.DeriveViewKeys {}))
+        assertEquals(0, decrypts)
     }
 
     @Test fun aNativeErrorAfterInvalidationIsReportedAsInterrupted() {
@@ -84,7 +110,7 @@ class SeedVaultWorkerTest {
         gate.beginPrompt(op) {}
         gate.authenticationSucceeded(op, "c", false)
         val native = object : NativeSignerApi by CountingNative({}) {
-            override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, account: Int): Array<String?> {
+            override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, reviewDigest: ByteArray, account: Int): Array<String?> {
                 gate.background() // The stop arrives while native work runs.
                 throw IllegalStateException("E_INTERNAL")
             }

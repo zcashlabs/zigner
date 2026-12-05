@@ -14,6 +14,10 @@ pub(crate) enum ErrorCode {
     Digest,
     /// The ZIP-32 account index is invalid.
     Account,
+    /// The labels shown at review differ from those the seed's own keys give.
+    Review,
+    /// Stored viewing keys are malformed.
+    ViewKeys,
     /// Anything else, including caught panics.
     Internal,
 }
@@ -26,6 +30,8 @@ impl ErrorCode {
             Self::Policy => "E_POLICY",
             Self::Digest => "E_DIGEST",
             Self::Account => "E_ACCOUNT",
+            Self::Review => "E_REVIEW",
+            Self::ViewKeys => "E_VIEWKEYS",
             Self::Internal => "E_INTERNAL",
         }
     }

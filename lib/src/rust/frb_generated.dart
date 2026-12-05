@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1076229649;
+  int get rustContentHash => 1120348634;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -82,6 +82,8 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  void crateApiVizorClearReviewSession();
+
   DemoSignature crateApiSimpleCreateDemoSignature({
     required String requestDigest,
   });
@@ -106,6 +108,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  void crateApiVizorClearReviewSession() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiVizorClearReviewSessionConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiVizorClearReviewSessionConstMeta =>
+      const TaskConstMeta(debugName: "clear_review_session", argNames: []);
+
+  @override
   DemoSignature crateApiSimpleCreateDemoSignature({
     required String requestDigest,
   }) {
@@ -114,7 +138,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(requestDigest, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_demo_signature,
@@ -142,7 +166,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -169,7 +193,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(payload, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_transaction_review,
@@ -195,7 +219,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_list_prim_u_8_loose(cbor, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_batch_review,
@@ -218,7 +242,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(part_, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_ur_scan_progress,
@@ -243,7 +267,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -269,8 +293,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BatchReview dco_decode_batch_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return BatchReview(
       requestIdHex: dco_decode_String(arr[0]),
       transactionCount: dco_decode_u_32(arr[1]),
@@ -280,8 +304,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       feeZat: dco_decode_u_64(arr[5]),
       outputs: dco_decode_list_reviewed_output(arr[6]),
       hiddenZeroValueOutputs: dco_decode_u_32(arr[7]),
-      requestDigest: dco_decode_String(arr[8]),
-      warnings: dco_decode_list_String(arr[9]),
+      labelled: dco_decode_bool(arr[8]),
+      sentTotalZat: dco_decode_u_64(arr[9]),
+      ownAddressTotalZat: dco_decode_u_64(arr[10]),
+      changeTotalZat: dco_decode_u_64(arr[11]),
+      requestDigest: dco_decode_String(arr[12]),
+      reviewDigest: dco_decode_String(arr[13]),
+      warnings: dco_decode_list_String(arr[14]),
+      highFee: dco_decode_bool(arr[15]),
     );
   }
 
@@ -302,6 +332,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       signaturePayload: dco_decode_String(arr[1]),
       warning: dco_decode_String(arr[2]),
     );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -341,16 +377,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OutputKind dco_decode_output_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return OutputKind.values[raw as int];
+  }
+
+  @protected
   ReviewedOutput dco_decode_reviewed_output(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ReviewedOutput(
       transaction: dco_decode_u_32(arr[0]),
       ironwood: dco_decode_bool(arr[1]),
       valueZat: dco_decode_u_64(arr[2]),
       address: dco_decode_String(arr[3]),
+      kind: dco_decode_output_kind(arr[4]),
     );
   }
 
@@ -428,8 +471,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_feeZat = sse_decode_u_64(deserializer);
     var var_outputs = sse_decode_list_reviewed_output(deserializer);
     var var_hiddenZeroValueOutputs = sse_decode_u_32(deserializer);
+    var var_labelled = sse_decode_bool(deserializer);
+    var var_sentTotalZat = sse_decode_u_64(deserializer);
+    var var_ownAddressTotalZat = sse_decode_u_64(deserializer);
+    var var_changeTotalZat = sse_decode_u_64(deserializer);
     var var_requestDigest = sse_decode_String(deserializer);
+    var var_reviewDigest = sse_decode_String(deserializer);
     var var_warnings = sse_decode_list_String(deserializer);
+    var var_highFee = sse_decode_bool(deserializer);
     return BatchReview(
       requestIdHex: var_requestIdHex,
       transactionCount: var_transactionCount,
@@ -439,8 +488,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       feeZat: var_feeZat,
       outputs: var_outputs,
       hiddenZeroValueOutputs: var_hiddenZeroValueOutputs,
+      labelled: var_labelled,
+      sentTotalZat: var_sentTotalZat,
+      ownAddressTotalZat: var_ownAddressTotalZat,
+      changeTotalZat: var_changeTotalZat,
       requestDigest: var_requestDigest,
+      reviewDigest: var_reviewDigest,
       warnings: var_warnings,
+      highFee: var_highFee,
     );
   }
 
@@ -461,6 +516,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       signaturePayload: var_signaturePayload,
       warning: var_warning,
     );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
   }
 
   @protected
@@ -526,17 +587,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OutputKind sse_decode_output_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return OutputKind.values[inner];
+  }
+
+  @protected
   ReviewedOutput sse_decode_reviewed_output(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_transaction = sse_decode_u_32(deserializer);
     var var_ironwood = sse_decode_bool(deserializer);
     var var_valueZat = sse_decode_u_64(deserializer);
     var var_address = sse_decode_String(deserializer);
+    var var_kind = sse_decode_output_kind(deserializer);
     return ReviewedOutput(
       transaction: var_transaction,
       ironwood: var_ironwood,
       valueZat: var_valueZat,
       address: var_address,
+      kind: var_kind,
     );
   }
 
@@ -604,12 +674,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
-  }
-
-  @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
@@ -626,8 +690,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.feeZat, serializer);
     sse_encode_list_reviewed_output(self.outputs, serializer);
     sse_encode_u_32(self.hiddenZeroValueOutputs, serializer);
+    sse_encode_bool(self.labelled, serializer);
+    sse_encode_u_64(self.sentTotalZat, serializer);
+    sse_encode_u_64(self.ownAddressTotalZat, serializer);
+    sse_encode_u_64(self.changeTotalZat, serializer);
     sse_encode_String(self.requestDigest, serializer);
+    sse_encode_String(self.reviewDigest, serializer);
     sse_encode_list_String(self.warnings, serializer);
+    sse_encode_bool(self.highFee, serializer);
   }
 
   @protected
@@ -642,6 +712,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.requestDigest, serializer);
     sse_encode_String(self.signaturePayload, serializer);
     sse_encode_String(self.warning, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
   }
 
   @protected
@@ -711,6 +787,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_output_kind(OutputKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_reviewed_output(
     ReviewedOutput self,
     SseSerializer serializer,
@@ -720,6 +802,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.ironwood, serializer);
     sse_encode_u_64(self.valueZat, serializer);
     sse_encode_String(self.address, serializer);
+    sse_encode_output_kind(self.kind, serializer);
   }
 
   @protected
@@ -771,11 +854,5 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.complete, serializer);
     sse_encode_u_32(self.progress, serializer);
     sse_encode_opt_list_prim_u_8_strict(self.cbor, serializer);
-  }
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
@@ -86,6 +87,90 @@ class SettingsScreen extends StatelessWidget {
     subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
     trailing: const Icon(Icons.chevron_right_rounded, size: 20),
     onTap: action,
+  );
+}
+
+/// Repairs change detection, which is always on, if its stored keys were
+/// lost or damaged: one prompt decrypts the signer to derive
+/// the view-only keys, a second seals them under their own hardware key.
+/// Pops `true` once it is on.
+class ChangeDetectionScreen extends StatefulWidget {
+  const ChangeDetectionScreen({super.key});
+  @override
+  State<ChangeDetectionScreen> createState() => _ChangeDetectionScreenState();
+}
+
+class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
+  bool _busy = false, _done = false;
+
+  /// The keys are derived and wait in Android: a retry only seals them, so
+  /// the seed is not decrypted again.
+  bool _prepared = false;
+  String? _error;
+
+  Future<void> _start() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    const vault = SeedVault();
+    try {
+      if (!_prepared) {
+        await vault.prepareViewKeys();
+        _prepared = true;
+      }
+      await vault.sealViewKeys();
+      if (mounted) setState(() => _done = true);
+    } catch (e) {
+      final cancelled = e is PlatformException && e.code == 'AUTH_CANCELLED';
+      if (!(_prepared && cancelled)) {
+        // Start over: Android drops pending keys on discard.
+        _prepared = false;
+        unawaited(vault.discardDraft().catchError((Object _) {}));
+      }
+      if (mounted) setState(() => _error = vaultErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: SignerPage(
+      onBack: _busy ? null : () => Navigator.pop(context, _done),
+      title: _done ? 'Change detection\nis on.' : 'Turn on\nchange detection.',
+      description: _done
+          ? 'Zigner now labels change and your own addresses when you review a request.'
+          : 'Zigner will unlock your signer once to make a view-only key, then once more to lock that key away. Nothing is signed.',
+      footer: _done
+          ? FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Done'),
+            )
+          : FilledButton.icon(
+              onPressed: _busy ? null : _start,
+              icon: const Icon(Icons.fingerprint_rounded),
+              label: Text(_busy ? 'Waiting for Android…' : 'Unlock to start'),
+            ),
+      children: [
+        const SignerCard(
+          child: InfoRow(
+            icon: Icons.visibility_outlined,
+            title: 'View-only',
+            detail: 'The key can recognise payments to this account. It cannot spend, and it never leaves Zigner.',
+          ),
+        ),
+        if (_done) ...[
+          const SizedBox(height: 16),
+          const QuietNotice('Change detection is on.'),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 16),
+          QuietNotice(_error!, warning: true),
+        ],
+      ],
+    ),
   );
 }
 

@@ -80,7 +80,7 @@ pub(crate) enum ExtraOutput {
     ZeroValue,
 }
 
-fn account_fvk() -> FullViewingKey {
+pub(crate) fn account_fvk() -> FullViewingKey {
     let usk = UnifiedSpendingKey::from_seed(&Network::TestNetwork, &SEED, AccountId::ZERO)
         .expect("test seed derives a USK");
     FullViewingKey::from(usk.orchard())
@@ -92,9 +92,25 @@ fn encode_testnet(address: orchard::Address) -> String {
         .encode(&Network::TestNetwork)
 }
 
-fn payee_address() -> orchard::Address {
+/// An account of another wallet: the payee's.
+pub(crate) fn foreign_fvk() -> FullViewingKey {
     let sk = SpendingKey::from_bytes([1; 32]).expect("valid Orchard spending key");
-    FullViewingKey::from(&sk).address_at(0u32, Scope::External)
+    FullViewingKey::from(&sk)
+}
+
+/// Account 1 of [`SEED`]: the same seed, but not the account Zigner signs for.
+pub(crate) fn other_account_fvk() -> FullViewingKey {
+    let usk = UnifiedSpendingKey::from_seed(
+        &Network::TestNetwork,
+        &SEED,
+        AccountId::try_from(1).unwrap(),
+    )
+    .expect("test seed derives a USK");
+    FullViewingKey::from(usk.orchard())
+}
+
+fn payee_address() -> orchard::Address {
+    foreign_fvk().address_at(0u32, Scope::External)
 }
 
 /// The testnet unified address the wallet shows for the payee.
@@ -125,6 +141,16 @@ pub(crate) fn build_pczt() -> Pczt {
 /// Like [`build_pczt`], plus an optional output in another pool, funded from
 /// change.
 pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
+    build(extra, payee_address())
+}
+
+/// Like [`build_pczt`], but the payment goes to `payee` (which carries a
+/// matching `user_address`).
+pub(crate) fn build_pczt_paying(payee: orchard::Address) -> Pczt {
+    build(ExtraOutput::None, payee)
+}
+
+fn build(extra: ExtraOutput, payee: orchard::Address) -> Pczt {
     let fvk = account_fvk();
     let rho = Rho::from_bytes(&[0; 32]).unwrap();
     let rseed = RandomSeed::from_bytes([42; 32], &rho).unwrap();
@@ -157,7 +183,7 @@ pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
     builder
         .add_ironwood_output::<Infallible>(
             None,
-            payee_address(),
+            payee,
             Zatoshis::const_from_u64(PAYMENT_VALUE),
             MemoBytes::empty(),
         )
@@ -216,8 +242,64 @@ pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
         .unwrap();
     let pczt = Creator::build_from_parts(pczt_parts).expect("v6 PCZT");
     let pczt = IoFinalizer::new(pczt).finalize_io().unwrap();
-    let payee = payee_action_index(&pczt);
-    set_user_address(pczt, payee, payee_user_address())
+    let index = payee_action_index(&pczt);
+    set_user_address(pczt, index, encode_testnet(payee))
+}
+
+/// The value an Orchard→Ironwood migration moves: the note minus the fee.
+pub(crate) const MIGRATED_VALUE: u64 = NOTE_VALUE - FEE;
+
+/// Builds an IO-finalized migration, as Vizor's batches make: one account-0
+/// note spent in the Orchard pool, all of it (less the fee) paid to
+/// `recipient` in the Ironwood pool. The Orchard bundle is padded with a
+/// dummy action, whose zero-value output pays the dummy's own address.
+pub(crate) fn build_migration_pczt(recipient: orchard::Address) -> Pczt {
+    let fvk = account_fvk();
+    let rho = Rho::from_bytes(&[1; 32]).unwrap();
+    let rseed = (0u8..=255)
+        .find_map(|b| RandomSeed::from_bytes([b; 32], &rho).into_option())
+        .unwrap();
+    let note = orchard::Note::from_parts(
+        fvk.address_at(0u32, Scope::External),
+        NoteValue::from_raw(NOTE_VALUE),
+        rho,
+        rseed,
+        NoteVersion::V2,
+    )
+    .unwrap();
+    let cmx = ExtractedNoteCommitment::from(note.commitment());
+    let merkle_path = MerklePath::from_parts(0, [MerkleHashOrchard::from_cmx(&cmx); 32]);
+    let anchor = merkle_path.root(cmx);
+    let mut builder = Builder::new(
+        Network::TestNetwork,
+        TARGET_HEIGHT.into(),
+        BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: Some(anchor),
+            ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        },
+    );
+    builder
+        .add_orchard_spend::<Infallible>(fvk, note, merkle_path)
+        .unwrap();
+    builder
+        .add_ironwood_output::<Infallible>(
+            None,
+            recipient,
+            Zatoshis::const_from_u64(MIGRATED_VALUE),
+            MemoBytes::empty(),
+        )
+        .unwrap();
+    let PcztResult { pczt_parts, .. } = builder
+        .build_for_pczt(
+            UnwrapErr(SysRng),
+            &fixed::FeeRule::non_standard(Zatoshis::const_from_u64(FEE)),
+        )
+        .unwrap();
+    let pczt = Creator::build_from_parts(pczt_parts).expect("v6 PCZT");
+    IoFinalizer::new(pczt).finalize_io().unwrap()
 }
 
 /// Returns the index of the Ironwood action that pays the payee.
