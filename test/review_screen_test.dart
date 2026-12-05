@@ -83,7 +83,8 @@ void main() {
       ),
     );
     expect(find.text('Transaction 1 · Output 1 · Ironwood'), findsOneWidget);
-    expect(find.text('Transaction 2 · Output 2 · Ironwood'), findsOneWidget);
+    expect(find.text('Transaction 2 · Output 1 · Ironwood'), findsOneWidget);
+    expect(find.text('Network fee (all transactions)'), findsOneWidget);
     expect(
       find.text('3 zero-value outputs are hidden. They move no funds.'),
       findsOneWidget,
@@ -98,7 +99,13 @@ void main() {
       valueZat: BigInt.one,
       address: 'x',
     );
-    expect(outputLabel(0, orchard, 1), 'Output 1 · Orchard');
+    expect(outputLabels([orchard], 1), ['Output 1 · Orchard']);
+    expect(outputLabels([orchard, orchard, output(2, 1, 'y')], 2), [
+      'Transaction 1 · Output 1 · Orchard',
+      'Transaction 1 · Output 2 · Orchard',
+      'Transaction 2 · Output 1 · Ironwood',
+    ]);
+    expect(feeLabel(1), 'Network fee');
     expect(
       hiddenOutputsNotice(1),
       '1 zero-value output is hidden. It moves no funds.',

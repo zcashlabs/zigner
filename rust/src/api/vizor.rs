@@ -22,7 +22,7 @@ use zcash_keys::{
     address::{Address, UnifiedAddress},
     keys::UnifiedSpendingKey,
 };
-use zcash_protocol::consensus::Network;
+use zcash_protocol::{consensus::Network, value::MAX_MONEY};
 use zeroize::Zeroizing;
 use zip32::{fingerprint::SeedFingerprint, AccountId};
 
@@ -429,7 +429,19 @@ fn fee_from_balances(orchard: i128, ironwood: i128) -> Result<u64, String> {
     orchard
         .checked_add(ironwood)
         .and_then(|fee| u64::try_from(fee).ok())
+        .filter(|fee| *fee <= MAX_MONEY)
         .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())
+}
+
+/// Refuses an amount no transaction can carry. Signing would reject it only
+/// after the seed is derived (the value balance must fit `ZatBalance`), so it
+/// is refused at review instead.
+fn within_money_supply(value: u64) -> Result<u64, String> {
+    if value <= MAX_MONEY {
+        Ok(value)
+    } else {
+        Err("has a note value above the 21 million ZEC supply".to_owned())
+    }
 }
 
 /// Verifies every output of `bundle` and returns its value balance (spends
@@ -442,7 +454,7 @@ fn verify_bundle(
     let mut balance = 0i128;
     for (index, action) in bundle.actions().iter().enumerate() {
         let (spent, output) = verify_action(action, ironwood)
-            .map_err(|e| OrchardError::Custom(format!("output {} {e}", index + 1)))?;
+            .map_err(|e| OrchardError::Custom(format!("action {} {e}", index + 1)))?;
         // Each term is below 2^64, so this cannot overflow for any action count.
         balance += i128::from(spent) - i128::from(output.value);
         outputs.push(output);
@@ -452,7 +464,7 @@ fn verify_bundle(
         orchard::value::Sign::Positive => i128::from(magnitude),
         orchard::value::Sign::Negative => -i128::from(magnitude),
     };
-    if balance != declared {
+    if balance != declared || magnitude > MAX_MONEY {
         return Err(OrchardError::Custom(
             "bundle declares a value balance its notes do not add up to".to_owned(),
         ));
@@ -480,10 +492,10 @@ fn verify_action(
         return Err("lacks its recipient or a note value".to_owned());
     };
     Ok((
-        spent.inner(),
+        within_money_supply(spent.inner())?,
         VerifiedOutput {
             ironwood,
-            value: value.inner(),
+            value: within_money_supply(value.inner())?,
             address: display_address(output.user_address().as_deref(), recipient)?,
         },
     ))
@@ -1419,6 +1431,15 @@ mod tests {
                 Err(AMOUNTS_DO_NOT_ADD_UP.to_owned())
             );
             assert!(fee_from_balances(u64::MAX.into(), 1).is_err());
+            assert_eq!(fee_from_balances(MAX_MONEY.into(), 0), Ok(MAX_MONEY));
+            assert!(fee_from_balances(i128::from(MAX_MONEY) + 1, 0).is_err());
+        }
+
+        #[test]
+        fn note_values_above_the_money_supply_are_refused() {
+            assert_eq!(within_money_supply(MAX_MONEY), Ok(MAX_MONEY));
+            assert!(within_money_supply(MAX_MONEY + 1).is_err());
+            assert!(within_money_supply(u64::MAX).is_err());
         }
 
         #[test]

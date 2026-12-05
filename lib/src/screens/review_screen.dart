@@ -53,7 +53,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     ?.copyWith(color: SignerColors.mint),
               ),
               const SizedBox(height: 14),
-              _amountLine('Network fee', review.feeZat),
+              _amountLine(feeLabel(review.transactionCount), review.feeZat),
               const SizedBox(height: 6),
               Text(
                 '${review.transactionCount} transaction${review.transactionCount == 1 ? '' : 's'} · Testnet',
@@ -68,13 +68,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
           ),
         ),
         const SizedBox(height: 20),
-        for (final (index, output) in review.outputs.indexed) ...[
-          SignerCard(
-            child: _output(
-              outputLabel(index, output, review.transactionCount),
-              output,
-            ),
-          ),
+        for (final (index, label) in outputLabels(
+          review.outputs,
+          review.transactionCount,
+        ).indexed) ...[
+          SignerCard(child: _output(label, review.outputs[index])),
           const SizedBox(height: 12),
         ],
         if (review.hiddenZeroValueOutputs > 0) ...[
@@ -165,16 +163,29 @@ class _ReviewScreenState extends State<ReviewScreen> {
   );
 }
 
-/// The label of one output card: its number, pool and, in a batch, the
-/// transaction that holds it.
+/// The labels of the output cards: each output's number within its
+/// transaction, its pool and, in a batch, the transaction that holds it.
 @visibleForTesting
-String outputLabel(int index, ReviewedOutput output, int transactionCount) {
-  final pool = output.ironwood ? 'Ironwood' : 'Orchard';
-  final label = 'Output ${index + 1} · $pool';
-  return transactionCount > 1
-      ? 'Transaction ${output.transaction} · $label'
-      : label;
+List<String> outputLabels(List<ReviewedOutput> outputs, int transactionCount) {
+  final counts = <int, int>{};
+  return [
+    for (final output in outputs)
+      () {
+        final number = counts[output.transaction] =
+            (counts[output.transaction] ?? 0) + 1;
+        final pool = output.ironwood ? 'Ironwood' : 'Orchard';
+        final label = 'Output $number · $pool';
+        return transactionCount > 1
+            ? 'Transaction ${output.transaction} · $label'
+            : label;
+      }(),
+  ];
 }
+
+/// The fee line's label; in a batch the fee covers every transaction.
+@visibleForTesting
+String feeLabel(int transactionCount) =>
+    transactionCount > 1 ? 'Network fee (all transactions)' : 'Network fee';
 
 @visibleForTesting
 String hiddenOutputsNotice(int count) => count == 1
@@ -184,7 +195,8 @@ String hiddenOutputsNotice(int count) => count == 1
 Widget _amountLine(String label, BigInt zats) => Row(
   mainAxisAlignment: MainAxisAlignment.spaceBetween,
   children: [
-    Text(label, style: const TextStyle(fontSize: 13)),
+    Flexible(child: Text(label, style: const TextStyle(fontSize: 13))),
+    const SizedBox(width: 12),
     Text(
       formatZec(zats),
       style: const TextStyle(fontSize: 13, color: SignerColors.text),
@@ -280,7 +292,10 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 12),
-              _amountLine('Network fee', widget.review.feeZat),
+              _amountLine(
+                feeLabel(widget.review.transactionCount),
+                widget.review.feeZat,
+              ),
               const SizedBox(height: 14),
               Text(
                 'Request ${widget.review.requestIdHex}',
