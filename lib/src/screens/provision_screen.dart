@@ -240,6 +240,14 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         if (mounted) setState(() => _error = detectionNotOnYet);
         return;
       }
+      if (e.message == sealExpired) {
+        // Android already dropped the keys: retrying cannot work.
+        if (mounted) {
+          _changeDetection = false;
+          _go(_SetupStep.ready);
+        }
+        return;
+      }
       rethrow;
     }
     if (!mounted) return;

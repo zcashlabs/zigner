@@ -48,7 +48,9 @@ class ViewKeyStorageTest {
         assertSame(ViewKeyPrecheck.State.Damaged, precheck(length = 2064))
         assertSame(ViewKeyPrecheck.State.Damaged, precheck(bytes = VaultEnvelope.encode(iv, ciphertext)))
         assertSame(ViewKeyPrecheck.State.Damaged, precheck(key = { null }))
-        assertSame(ViewKeyPrecheck.State.Damaged, precheck(key = { throw VaultUserError("no key") }))
+        assertSame(ViewKeyPrecheck.State.Unavailable, precheck(key = { throw VaultUserError("no key") }))
+        assertSame(ViewKeyPrecheck.State.Unavailable,
+            ViewKeyPrecheck.run<String>({ true }, { 166 }, { throw java.io.IOException("read") }, { "key" }))
     }
 
     @Test fun aWrongLengthIsRejectedBeforeReadingOrTouchingTheKey() {

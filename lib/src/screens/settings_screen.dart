@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
@@ -128,6 +129,10 @@ class ChangeDetectionScreen extends StatefulWidget {
 
 class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
   bool _busy = false, _done = false;
+
+  /// The keys are derived and wait in Android: a retry only seals them, so
+  /// the seed is not decrypted again.
+  bool _prepared = false;
   String? _error;
 
   Future<void> _start() async {
@@ -137,12 +142,19 @@ class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
     });
     const vault = SeedVault();
     try {
-      await vault.prepareViewKeys();
+      if (!_prepared) {
+        await vault.prepareViewKeys();
+        _prepared = true;
+      }
       await vault.sealViewKeys();
       if (mounted) setState(() => _done = true);
     } catch (e) {
-      // Nothing half-done is kept: Android drops pending keys on discard.
-      unawaited(vault.discardDraft().catchError((Object _) {}));
+      final cancelled = e is PlatformException && e.code == 'AUTH_CANCELLED';
+      if (!(_prepared && cancelled)) {
+        // Start over: Android drops pending keys on discard.
+        _prepared = false;
+        unawaited(vault.discardDraft().catchError((Object _) {}));
+      }
       if (mounted) setState(() => _error = vaultErrorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);

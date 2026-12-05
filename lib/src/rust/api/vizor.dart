@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `classes`, `decode_batch`, `derive_view_keys_from_payload`, `derive_view_keys_with`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `label`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `review_digest`, `review_unlabelled`, `review_with`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`, `within_money_supply`
+// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `classes`, `decode_batch`, `derive_view_keys_from_payload`, `derive_view_keys_with`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `fee_is_high`, `label`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `review_digest`, `review_unlabelled`, `review_with`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`, `within_money_supply`, `zip317_conventional_fee`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ReviewedRequest`, `Reviewed`, `ScanSession`, `SignedBatch`, `SpendPlan`, `TransactionRecipients`, `VerifiedOutput`, `VerifiedTransaction`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
@@ -64,6 +64,10 @@ class BatchReview {
   final String reviewDigest;
   final List<String> warnings;
 
+  /// The fee is more than twice the ZIP-317 conventional fee for these
+  /// transactions. A warning says so too.
+  final bool highFee;
+
   const BatchReview({
     required this.requestIdHex,
     required this.transactionCount,
@@ -80,6 +84,7 @@ class BatchReview {
     required this.requestDigest,
     required this.reviewDigest,
     required this.warnings,
+    required this.highFee,
   });
 
   @override
@@ -98,7 +103,8 @@ class BatchReview {
       changeTotalZat.hashCode ^
       requestDigest.hashCode ^
       reviewDigest.hashCode ^
-      warnings.hashCode;
+      warnings.hashCode ^
+      highFee.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -119,7 +125,8 @@ class BatchReview {
           changeTotalZat == other.changeTotalZat &&
           requestDigest == other.requestDigest &&
           reviewDigest == other.reviewDigest &&
-          warnings == other.warnings;
+          warnings == other.warnings &&
+          highFee == other.highFee;
 }
 
 /// Who an output pays, judged only with keys derived from Zigner's own seed.

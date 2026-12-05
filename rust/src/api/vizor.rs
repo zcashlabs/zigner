@@ -126,6 +126,9 @@ pub struct BatchReview {
     /// Signing refuses unless the seed's own keys give this same digest.
     pub review_digest: String,
     pub warnings: Vec<String>,
+    /// The fee is more than twice the ZIP-317 conventional fee for these
+    /// transactions. A warning says so too.
+    pub high_fee: bool,
 }
 
 /// A signed batch response. Not exposed to Dart through FRB: it is produced
@@ -649,6 +652,7 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
     let mut ironwood_spends = 0usize;
     let mut visible_output_total = 0u64;
     let mut fee_total = 0u64;
+    let mut conventional_fee = 0u64;
     let mut outputs = Vec::new();
     let mut listed = Vec::new();
     let mut recipients = Vec::with_capacity(request.pczts().len());
@@ -697,6 +701,9 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
                 .checked_add(value)
                 .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())?;
         }
+        conventional_fee = conventional_fee.saturating_add(zip317_conventional_fee(
+            pools.orchard.len() + pools.ironwood.len(),
+        ));
         recipients.push(pools);
     }
     let signature_count = orchard_spends + ironwood_spends;
@@ -704,9 +711,13 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
         return Err("Vizor signing batch has an unsupported signature count.".to_owned());
     }
     check_response_size(&returned, envelope.get_request_id(), MAX_UR_PARTS)?;
-    let warnings = vec![
+    let mut warnings = vec![
         "Testnet only. Confirm the transaction details shown in Vizor before signing.".to_owned(),
     ];
+    let high_fee = fee_is_high(fee_total, conventional_fee);
+    if high_fee {
+        warnings.push(HIGH_FEE.to_owned());
+    }
     let request_digest: [u8; 32] = sha2::Sha256::digest(cbor).into();
     Ok(Reviewed {
         review: BatchReview {
@@ -725,11 +736,27 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
             request_digest: hex::encode(request_digest),
             review_digest: hex::encode(review_digest(&request_digest, None)),
             warnings,
+            high_fee,
         },
         request_digest,
         recipients,
         listed,
     })
+}
+
+const HIGH_FEE: &str =
+    "Unusually high fee: it is more than twice the standard fee for these transactions. Check it before signing.";
+
+/// ZIP-317's conventional fee for one transaction with `actions` shielded
+/// actions (each Orchard or Ironwood action holds one output).
+fn zip317_conventional_fee(actions: usize) -> u64 {
+    const MARGINAL_FEE: u64 = 5_000;
+    const GRACE_ACTIONS: u64 = 2;
+    MARGINAL_FEE.saturating_mul(GRACE_ACTIONS.max(actions as u64))
+}
+
+fn fee_is_high(fee: u64, conventional: u64) -> bool {
+    fee > conventional.saturating_mul(2)
 }
 
 const UNUSUAL_ORCHARD_PAYMENT: &str =
@@ -1705,6 +1732,8 @@ mod tests {
             for pczt in [build_pczt(), vizor_compact_view(build_pczt())] {
                 let review = inspect(sign_batch_cbor(vec![pczt])).unwrap();
                 assert_eq!(review.fee_zat, FEE);
+                assert!(!review.high_fee);
+                assert!(!review.warnings.iter().any(|w| w.contains("high fee")));
             }
         }
 
@@ -1764,6 +1793,11 @@ mod tests {
                 Err(AMOUNTS_DO_NOT_ADD_UP.to_owned())
             );
             assert!(fee_from_balances(u64::MAX.into(), 1).is_err());
+            assert_eq!(zip317_conventional_fee(0), 10_000);
+            assert_eq!(zip317_conventional_fee(4), 20_000);
+            assert!(!fee_is_high(20_000, 10_000));
+            assert!(fee_is_high(20_001, 10_000));
+            assert!(!fee_is_high(MAX_MONEY, u64::MAX));
             assert_eq!(fee_from_balances(MAX_MONEY.into(), 0), Ok(MAX_MONEY));
             assert!(fee_from_balances(i128::from(MAX_MONEY) + 1, 0).is_err());
         }

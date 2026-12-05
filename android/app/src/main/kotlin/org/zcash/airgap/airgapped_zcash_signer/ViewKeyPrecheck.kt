@@ -10,8 +10,13 @@ internal object ViewKeyPrecheck {
         class Ready<K>(val key: K, val iv: ByteArray, val ciphertext: ByteArray) : State<K>()
         /** No viewing-key file. */
         object Missing : State<Nothing>()
-        /** A file exists but cannot be used: wrong size or header, or no valid key. */
+        /** A file exists but can never be used: wrong size or header, or no key. */
         object Damaged : State<Nothing>()
+        /**
+         * The check itself failed (I/O or Keystore). The file is kept and this
+         * unlock goes without change detection; the next one tries again.
+         */
+        object Unavailable : State<Nothing>()
     }
 
     fun <K> run(
@@ -33,6 +38,6 @@ internal object ViewKeyPrecheck {
             }
         }
     } catch (_: Exception) {
-        State.Damaged
+        State.Unavailable
     }
 }

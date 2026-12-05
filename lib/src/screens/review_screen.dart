@@ -296,19 +296,27 @@ String summaryHeading(BatchReview review) => !review.labelled
     ? 'ALL OUTPUTS · NOT LABELLED'
     : review.sentTotalZat > BigInt.zero
     ? 'YOU SEND'
+    : review.highFee
+    // Never reassure when the fee itself is the cost.
+    ? 'YOU SEND NOTHING · YOU PAY A HIGH FEE'
     : 'NOTHING LEAVES YOUR ACCOUNT';
 
 /// The amount in the summary: what leaves the account when labelled, every
 /// visible output otherwise.
 @visibleForTesting
-BigInt headlineZat(BatchReview review) =>
-    review.labelled ? review.sentTotalZat : review.visibleOutputTotalZat;
+BigInt headlineZat(BatchReview review) => !review.labelled
+    ? review.visibleOutputTotalZat
+    : review.sentTotalZat == BigInt.zero && review.highFee
+    ? review.feeZat
+    : review.sentTotalZat;
 
 @visibleForTesting
 String summaryBody(BatchReview review) => !review.labelled
     ? 'Change detection is off, so Zigner cannot tell your change from money you send. This total may include your change. Check each address yourself.'
     : review.sentTotalZat > BigInt.zero
     ? 'Zigner checked every address against this signer’s own keys. Only the amount above goes to someone else.'
+    : review.highFee
+    ? 'No output pays anyone else, but the amount above leaves your account as the network fee. It is unusually high.'
     : 'This request only moves funds between your own addresses and pays the fee.';
 
 @visibleForTesting
@@ -430,9 +438,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                widget.review.labelled
-                    ? 'YOU SEND'
-                    : 'ALL OUTPUTS · NOT LABELLED',
+                summaryHeading(widget.review),
                 style: const TextStyle(fontSize: 11, letterSpacing: 1),
               ),
               const SizedBox(height: 12),

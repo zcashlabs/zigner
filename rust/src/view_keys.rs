@@ -113,8 +113,11 @@ static SESSION: Mutex<Option<EncodedViewKeys>> = Mutex::new(None);
 /// Replaces the session keys with `blob`, after checking that it parses. An
 /// invalid blob leaves the session unchanged.
 pub(crate) fn load(blob: &[u8]) -> Result<(), ErrorCode> {
-    ViewKeys::parse(blob)?;
     let encoded = Zeroizing::new(blob.to_vec());
+    // Parse on the secret thread, so the parsed scalars never sit on the
+    // caller's long-lived stack.
+    let check = Zeroizing::new(blob.to_vec());
+    crate::secure_thread::run(move || ViewKeys::parse(&check).map(|_| ()))?;
     let mut session = SESSION.lock().map_err(|_| ErrorCode::Internal)?;
     *session = Some(encoded);
     Ok(())

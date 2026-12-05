@@ -297,6 +297,8 @@ internal class SeedVaultChannel(
                 val checked = precheck()
                 val view = if (nativeReady && probeNative()) viewKeyPrecheck() else null
                 if (view is ViewKeyPrecheck.State.Damaged) deleteViewKeys()
+                // A fault on the viewing key must never block unlocking: the
+                // vault is separate, so fall back to the proof path.
                 val viewCipher = (view as? ViewKeyPrecheck.State.Ready)?.let {
                     try {
                         VaultCipher.openViewKeys(it.key, it.iv)
@@ -304,6 +306,8 @@ internal class SeedVaultChannel(
                         // Android invalidated the viewing key: turn detection off.
                         deleteViewKeys()
                         null
+                    } catch (_: Exception) {
+                        null // Possibly transient: keep the file for the next unlock.
                     }
                 }
                 if (view is ViewKeyPrecheck.State.Ready && viewCipher != null) {
@@ -313,6 +317,10 @@ internal class SeedVaultChannel(
                         } catch (_: AEADBadTagException) {
                             deleteViewKeys()
                             throw VaultUserError(VIEW_KEYS_DAMAGED)
+                        } catch (_: Exception) {
+                            // Fail this unlock once; the next takes the proof path.
+                            deleteViewKeys()
+                            throw VaultUserError(NativeErrors.message(NativeErrors.VIEWKEYS))
                         }
                         try {
                             native.loadViewKeys(keys)
@@ -541,7 +549,7 @@ internal class SeedVaultChannel(
 
                         override fun onAuthenticationError(code: Int, message: CharSequence) {
                             if (gate.current !== op) return
-                            if (backgrounded) worker.execute { clearDraft() }
+                            if (backgrounded) worker.execute { clearDraft(); clearViewKeySession() }
                             // Never include raw platform/crypto exceptions or secret arguments.
                             gate.authenticationError(op)
                         }

@@ -27,7 +27,9 @@ void main() {
     required List<ReviewedOutput> outputs,
     int hidden = 0,
     bool labelled = false,
+    bool highFee = false,
   }) => BatchReview(
+    highFee: highFee,
     labelled: labelled,
     sentTotalZat: total(outputs, OutputKind.sentToOthers),
     ownAddressTotalZat: total(outputs, OutputKind.ownAddress),
@@ -154,6 +156,21 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a high fee is never shown as nothing leaving', (tester) async {
+    await show(
+      tester,
+      review(
+        labelled: true,
+        highFee: true,
+        outputs: [output(1, 1000, 'utest1change', OutputKind.change)],
+      ),
+    );
+    expect(find.text('NOTHING LEAVES YOUR ACCOUNT'), findsNothing);
+    expect(find.text('YOU SEND NOTHING · YOU PAY A HIGH FEE'), findsOneWidget);
+    // The headline is the fee, and the fee line repeats it.
+    expect(find.text('0.0001 ZEC'), findsNWidgets(2));
   });
 
   testWidgets('unlabelled with stored keys asks to lock and unlock', (

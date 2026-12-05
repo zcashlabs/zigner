@@ -337,6 +337,10 @@ const reviewLabelsRefused =
     'Your signer could not confirm the change labels you reviewed. Nothing was signed. '
     'Change detection has been turned off; turn it on again in Settings.';
 
+/// Android's reply when a change-detection seal finds no pending keys.
+const sealExpired =
+    'This step expired. You can turn on change detection later in Settings.';
+
 String vaultErrorMessage(Object error) => switch (error) {
   VaultInterrupted(:final message) => message,
   PlatformException(:final message) =>

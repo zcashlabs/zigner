@@ -293,8 +293,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BatchReview dco_decode_batch_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return BatchReview(
       requestIdHex: dco_decode_String(arr[0]),
       transactionCount: dco_decode_u_32(arr[1]),
@@ -311,6 +311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       requestDigest: dco_decode_String(arr[12]),
       reviewDigest: dco_decode_String(arr[13]),
       warnings: dco_decode_list_String(arr[14]),
+      highFee: dco_decode_bool(arr[15]),
     );
   }
 
@@ -477,6 +478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_requestDigest = sse_decode_String(deserializer);
     var var_reviewDigest = sse_decode_String(deserializer);
     var var_warnings = sse_decode_list_String(deserializer);
+    var var_highFee = sse_decode_bool(deserializer);
     return BatchReview(
       requestIdHex: var_requestIdHex,
       transactionCount: var_transactionCount,
@@ -493,6 +495,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       requestDigest: var_requestDigest,
       reviewDigest: var_reviewDigest,
       warnings: var_warnings,
+      highFee: var_highFee,
     );
   }
 
@@ -694,6 +697,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.requestDigest, serializer);
     sse_encode_String(self.reviewDigest, serializer);
     sse_encode_list_String(self.warnings, serializer);
+    sse_encode_bool(self.highFee, serializer);
   }
 
   @protected

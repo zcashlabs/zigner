@@ -292,6 +292,7 @@ impl SseDecode for crate::api::vizor::BatchReview {
         let mut var_requestDigest = <String>::sse_decode(deserializer);
         let mut var_reviewDigest = <String>::sse_decode(deserializer);
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
+        let mut var_highFee = <bool>::sse_decode(deserializer);
         return crate::api::vizor::BatchReview {
             request_id_hex: var_requestIdHex,
             transaction_count: var_transactionCount,
@@ -308,6 +309,7 @@ impl SseDecode for crate::api::vizor::BatchReview {
             request_digest: var_requestDigest,
             review_digest: var_reviewDigest,
             warnings: var_warnings,
+            high_fee: var_highFee,
         };
     }
 }
@@ -551,6 +553,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::vizor::BatchReview {
             self.request_digest.into_into_dart().into_dart(),
             self.review_digest.into_into_dart().into_dart(),
             self.warnings.into_into_dart().into_dart(),
+            self.high_fee.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -708,6 +711,7 @@ impl SseEncode for crate::api::vizor::BatchReview {
         <String>::sse_encode(self.request_digest, serializer);
         <String>::sse_encode(self.review_digest, serializer);
         <Vec<String>>::sse_encode(self.warnings, serializer);
+        <bool>::sse_encode(self.high_fee, serializer);
     }
 }
 

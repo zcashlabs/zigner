@@ -59,9 +59,12 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Best effort: on failure the chip keeps its last value.
   Future<void> _refreshStatus() async {
-    final status = await const SeedVault().status();
-    if (mounted) setState(() => _status = status);
+    try {
+      final status = await const SeedVault().status();
+      if (mounted) setState(() => _status = status);
+    } catch (_) {}
   }
 
   Future<void> _turnOnChangeDetection() async {

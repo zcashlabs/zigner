@@ -465,7 +465,9 @@ void main() {
       await tap(tester, 'Unlock to open signer');
       authGate = Completer<void>();
       cancelAuthentication = true;
-      final cancelled = const SeedVault().unlock().catchError((Object _) => false);
+      final cancelled = const SeedVault().unlock().catchError(
+        (Object _) => false,
+      );
       await tester.pump();
       background(tester);
       await tester.pump();
