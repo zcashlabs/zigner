@@ -269,17 +269,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BatchReview dco_decode_batch_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return BatchReview(
       requestIdHex: dco_decode_String(arr[0]),
       transactionCount: dco_decode_u_32(arr[1]),
       orchardSpendCount: dco_decode_u_32(arr[2]),
       ironwoodSpendCount: dco_decode_u_32(arr[3]),
       visibleOutputTotalZat: dco_decode_u_64(arr[4]),
-      outputs: dco_decode_list_String(arr[5]),
-      requestDigest: dco_decode_String(arr[6]),
-      warnings: dco_decode_list_String(arr[7]),
+      feeZat: dco_decode_u_64(arr[5]),
+      outputs: dco_decode_list_reviewed_output(arr[6]),
+      hiddenZeroValueOutputs: dco_decode_u_32(arr[7]),
+      requestDigest: dco_decode_String(arr[8]),
+      warnings: dco_decode_list_String(arr[9]),
     );
   }
 
@@ -321,6 +323,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ReviewedOutput> dco_decode_list_reviewed_output(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_reviewed_output).toList();
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
@@ -330,6 +338,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
+  }
+
+  @protected
+  ReviewedOutput dco_decode_reviewed_output(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ReviewedOutput(
+      transaction: dco_decode_u_32(arr[0]),
+      ironwood: dco_decode_bool(arr[1]),
+      valueZat: dco_decode_u_64(arr[2]),
+      address: dco_decode_String(arr[3]),
+    );
   }
 
   @protected
@@ -403,7 +425,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_orchardSpendCount = sse_decode_u_32(deserializer);
     var var_ironwoodSpendCount = sse_decode_u_32(deserializer);
     var var_visibleOutputTotalZat = sse_decode_u_64(deserializer);
-    var var_outputs = sse_decode_list_String(deserializer);
+    var var_feeZat = sse_decode_u_64(deserializer);
+    var var_outputs = sse_decode_list_reviewed_output(deserializer);
+    var var_hiddenZeroValueOutputs = sse_decode_u_32(deserializer);
     var var_requestDigest = sse_decode_String(deserializer);
     var var_warnings = sse_decode_list_String(deserializer);
     return BatchReview(
@@ -412,7 +436,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       orchardSpendCount: var_orchardSpendCount,
       ironwoodSpendCount: var_ironwoodSpendCount,
       visibleOutputTotalZat: var_visibleOutputTotalZat,
+      feeZat: var_feeZat,
       outputs: var_outputs,
+      hiddenZeroValueOutputs: var_hiddenZeroValueOutputs,
       requestDigest: var_requestDigest,
       warnings: var_warnings,
     );
@@ -464,6 +490,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ReviewedOutput> sse_decode_list_reviewed_output(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ReviewedOutput>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_reviewed_output(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -483,6 +523,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  ReviewedOutput sse_decode_reviewed_output(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_transaction = sse_decode_u_32(deserializer);
+    var var_ironwood = sse_decode_bool(deserializer);
+    var var_valueZat = sse_decode_u_64(deserializer);
+    var var_address = sse_decode_String(deserializer);
+    return ReviewedOutput(
+      transaction: var_transaction,
+      ironwood: var_ironwood,
+      valueZat: var_valueZat,
+      address: var_address,
+    );
   }
 
   @protected
@@ -568,7 +623,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.orchardSpendCount, serializer);
     sse_encode_u_32(self.ironwoodSpendCount, serializer);
     sse_encode_u_64(self.visibleOutputTotalZat, serializer);
-    sse_encode_list_String(self.outputs, serializer);
+    sse_encode_u_64(self.feeZat, serializer);
+    sse_encode_list_reviewed_output(self.outputs, serializer);
+    sse_encode_u_32(self.hiddenZeroValueOutputs, serializer);
     sse_encode_String(self.requestDigest, serializer);
     sse_encode_list_String(self.warnings, serializer);
   }
@@ -619,6 +676,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_reviewed_output(
+    List<ReviewedOutput> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_reviewed_output(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -639,6 +708,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_list_prim_u_8_strict(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_reviewed_output(
+    ReviewedOutput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.transaction, serializer);
+    sse_encode_bool(self.ironwood, serializer);
+    sse_encode_u_64(self.valueZat, serializer);
+    sse_encode_String(self.address, serializer);
   }
 
   @protected

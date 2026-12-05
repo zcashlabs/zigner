@@ -70,14 +70,32 @@ pub struct UrScanProgress {
     pub cbor: Option<Vec<u8>>,
 }
 
+/// One output that moves funds, verified against its commitments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedOutput {
+    /// The transaction in the batch that holds this output, counted from 1.
+    pub transaction: u32,
+    /// Whether the output is in the Ironwood pool (otherwise Orchard).
+    pub ironwood: bool,
+    pub value_zat: u64,
+    pub address: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct BatchReview {
     pub request_id_hex: String,
     pub transaction_count: u32,
     pub orchard_spend_count: u32,
     pub ironwood_spend_count: u32,
+    /// The sum of every output's value, change included.
     pub visible_output_total_zat: u64,
-    pub outputs: Vec<String>,
+    /// The fee the whole batch pays, as the signatures commit to it.
+    pub fee_zat: u64,
+    /// Every non-zero output, in request order.
+    pub outputs: Vec<ReviewedOutput>,
+    /// Zero-value outputs (padding and self-paired actions), which move no
+    /// funds and are not listed.
+    pub hidden_zero_value_outputs: u32,
     pub request_digest: String,
     pub warnings: Vec<String>,
 }
@@ -337,45 +355,116 @@ fn check_response_size(
 /// An Orchard-protocol output whose value and recipient were checked against
 /// the commitments that the spend authorization signature covers.
 struct VerifiedOutput {
+    ironwood: bool,
     value: u64,
     address: String,
 }
 
-/// Verifies every Orchard and Ironwood output of `pczt` before it is shown.
+/// The verified outputs of one transaction and the fee it pays.
+struct VerifiedTransaction {
+    outputs: Vec<VerifiedOutput>,
+    fee: u64,
+}
+
+/// Verifies every Orchard and Ironwood output of `pczt` before it is shown,
+/// and computes the fee from the verified note values.
 ///
 /// The signature commits to each action's `cmx` and `cv_net`, not to the
 /// `value` and `user_address` metadata, so each displayed output must be
 /// recomputed from `recipient`, `value`, `rseed` and `rcv`. Outputs missing
 /// any of those fields are refused rather than shown as redacted.
-fn verified_outputs(pczt: &pczt::Pczt) -> Result<Vec<VerifiedOutput>, String> {
+///
+/// The fee is what the transaction's value balances leave the shielded pools
+/// with. Each bundle's balance is recomputed from its verified spend and
+/// output values and must equal the bundle's declared `value_sum`, which is
+/// the value balance the sighash commits to; so the fee shown is the fee signed.
+fn verify_transaction(pczt: &pczt::Pczt) -> Result<VerifiedTransaction, String> {
     let mut outputs = Vec::new();
+    let mut orchard_balance = 0i128;
+    let mut ironwood_balance = 0i128;
     let mut verifier = Verifier::new(pczt.clone());
-    if !pczt.orchard().actions().is_empty() {
+    if pczt.orchard().actions().is_empty() {
+        require_empty_balance(pczt.orchard().value_sum(), "Orchard")?;
+    } else {
         verifier = verifier
-            .with_orchard(|bundle| verify_bundle_outputs(bundle, &mut outputs))
+            .with_orchard(|bundle| {
+                orchard_balance = verify_bundle(bundle, false, &mut outputs)?;
+                Ok(())
+            })
             .map_err(|e| unverifiable_bundle("Orchard", e))?;
     }
-    if !pczt.ironwood().actions().is_empty() {
+    if pczt.ironwood().actions().is_empty() {
+        require_empty_balance(pczt.ironwood().value_sum(), "Ironwood")?;
+    } else {
         verifier
-            .with_ironwood(|bundle| verify_bundle_outputs(bundle, &mut outputs))
+            .with_ironwood(|bundle| {
+                ironwood_balance = verify_bundle(bundle, true, &mut outputs)?;
+                Ok(())
+            })
             .map_err(|e| unverifiable_bundle("Ironwood", e))?;
     }
-    Ok(outputs)
+    Ok(VerifiedTransaction {
+        outputs,
+        fee: fee_from_balances(orchard_balance, ironwood_balance)?,
+    })
 }
 
-fn verify_bundle_outputs(
+const AMOUNTS_DO_NOT_ADD_UP: &str = "Refusing to sign: the amounts in this request do not add up.";
+
+/// A bundle without actions must not declare a value balance.
+fn require_empty_balance(value_sum: &(u64, bool), pool: &str) -> Result<(), String> {
+    if value_sum.0 == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Refusing to sign: the empty {pool} bundle declares a value balance."
+        ))
+    }
+}
+
+/// Returns the fee paid by a transaction whose only non-empty pools have these
+/// value balances. Transparent and Sapling are refused before this point, so
+/// they contribute nothing.
+fn fee_from_balances(orchard: i128, ironwood: i128) -> Result<u64, String> {
+    orchard
+        .checked_add(ironwood)
+        .and_then(|fee| u64::try_from(fee).ok())
+        .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())
+}
+
+/// Verifies every output of `bundle` and returns its value balance (spends
+/// minus outputs), checked against the declared `value_sum`.
+fn verify_bundle(
     bundle: &orchard::pczt::Bundle,
+    ironwood: bool,
     outputs: &mut Vec<VerifiedOutput>,
-) -> Result<(), OrchardError<String>> {
+) -> Result<i128, OrchardError<String>> {
+    let mut balance = 0i128;
     for (index, action) in bundle.actions().iter().enumerate() {
-        let output = verify_action_output(action)
+        let (spent, output) = verify_action(action, ironwood)
             .map_err(|e| OrchardError::Custom(format!("output {} {e}", index + 1)))?;
+        // Each term is below 2^64, so this cannot overflow for any action count.
+        balance += i128::from(spent) - i128::from(output.value);
         outputs.push(output);
     }
-    Ok(())
+    let (magnitude, sign) = bundle.value_sum().magnitude_sign();
+    let declared = match sign {
+        orchard::value::Sign::Positive => i128::from(magnitude),
+        orchard::value::Sign::Negative => -i128::from(magnitude),
+    };
+    if balance != declared {
+        return Err(OrchardError::Custom(
+            "bundle declares a value balance its notes do not add up to".to_owned(),
+        ));
+    }
+    Ok(balance)
 }
 
-fn verify_action_output(action: &orchard::pczt::Action) -> Result<VerifiedOutput, String> {
+/// Verifies one action's output and returns the spent note's value with it.
+fn verify_action(
+    action: &orchard::pczt::Action,
+    ironwood: bool,
+) -> Result<(u64, VerifiedOutput), String> {
     let output = action.output();
     // Requires `recipient`, `value` and `rseed`, and recomputes `cmx` from them.
     output
@@ -385,13 +474,19 @@ fn verify_action_output(action: &orchard::pczt::Action) -> Result<VerifiedOutput
     action
         .verify_cv_net()
         .map_err(|e| describe_verify_error("value commitment", e))?;
-    let (Some(recipient), Some(value)) = (output.recipient(), output.value()) else {
-        return Err("lacks its recipient or value".to_owned());
+    let (Some(recipient), Some(value), Some(spent)) =
+        (output.recipient(), output.value(), action.spend().value())
+    else {
+        return Err("lacks its recipient or a note value".to_owned());
     };
-    Ok(VerifiedOutput {
-        value: value.inner(),
-        address: display_address(output.user_address().as_deref(), recipient)?,
-    })
+    Ok((
+        spent.inner(),
+        VerifiedOutput {
+            ironwood,
+            value: value.inner(),
+            address: display_address(output.user_address().as_deref(), recipient)?,
+        },
+    ))
 }
 
 /// Returns the address to display for a verified `recipient`.
@@ -446,19 +541,40 @@ pub fn inspect_vizor_batch(cbor: Vec<u8>) -> Result<BatchReview, String> {
     let mut orchard_spends = 0usize;
     let mut ironwood_spends = 0usize;
     let mut visible_output_total = 0u64;
+    let mut fee_total = 0u64;
     let mut outputs = Vec::new();
+    let mut hidden_zero_value_outputs = 0u32;
     let mut returned = Vec::with_capacity(request.pczts().len());
-    for pczt in request.pczts() {
+    for (transaction, pczt) in (1u32..).zip(request.pczts()) {
         reject_unreviewable_pools(pczt)?;
         let plan = spend_plan(pczt)?;
         orchard_spends += plan.orchard;
         ironwood_spends += plan.ironwood;
         returned.push(plan.returned);
-        for VerifiedOutput { value, address } in verified_outputs(pczt)? {
-            outputs.push(format!("{value} zat → {address}"));
+        let verified = verify_transaction(pczt)?;
+        fee_total = fee_total
+            .checked_add(verified.fee)
+            .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())?;
+        for VerifiedOutput {
+            ironwood,
+            value,
+            address,
+        } in verified.outputs
+        {
+            // A zero-value output moves no funds; it is counted, not listed.
+            if value == 0 {
+                hidden_zero_value_outputs += 1;
+                continue;
+            }
+            outputs.push(ReviewedOutput {
+                transaction,
+                ironwood,
+                value_zat: value,
+                address,
+            });
             visible_output_total = visible_output_total
                 .checked_add(value)
-                .ok_or_else(|| "Visible output total overflowed u64".to_owned())?;
+                .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())?;
         }
     }
     let signature_count = orchard_spends + ironwood_spends;
@@ -475,7 +591,9 @@ pub fn inspect_vizor_batch(cbor: Vec<u8>) -> Result<BatchReview, String> {
         orchard_spend_count: orchard_spends as u32,
         ironwood_spend_count: ironwood_spends as u32,
         visible_output_total_zat: visible_output_total,
+        fee_zat: fee_total,
         outputs,
+        hidden_zero_value_outputs,
         request_digest: hex::encode(sha2::Sha256::digest(&cbor)),
         warnings,
     })
@@ -1087,7 +1205,7 @@ mod tests {
         use crate::test_fixtures::{
             build_pczt, change_address, own_user_address, payee_action_index, payee_user_address,
             set_user_address, sign_batch_cbor, spoof_payee_value, vizor_compact_view, CHANGE_VALUE,
-            PAYMENT_VALUE,
+            FEE, PAYMENT_VALUE,
         };
 
         /// Asserts that both review and signing refuse the request (signing
@@ -1112,28 +1230,27 @@ mod tests {
         }
 
         fn assert_honest_review(review: &BatchReview) {
-            assert!(
-                review
-                    .outputs
-                    .contains(&format!("{PAYMENT_VALUE} zat → {}", payee_user_address())),
-                "{:?}",
-                review.outputs
+            let output = |value_zat, address| ReviewedOutput {
+                transaction: 1,
+                ironwood: true,
+                value_zat,
+                address,
+            };
+            let mut outputs = review.outputs.clone();
+            outputs.sort_by_key(|output| output.value_zat);
+            assert_eq!(
+                outputs,
+                vec![
+                    output(PAYMENT_VALUE, payee_user_address()),
+                    output(CHANGE_VALUE, change_address()),
+                ]
             );
-            assert!(
-                review
-                    .outputs
-                    .contains(&format!("{CHANGE_VALUE} zat → {}", change_address())),
-                "{:?}",
-                review.outputs
-            );
-            assert!(!review
-                .outputs
-                .iter()
-                .any(|output| output.contains("redacted")));
+            assert_eq!(review.hidden_zero_value_outputs, 0);
             assert_eq!(
                 review.visible_output_total_zat,
                 PAYMENT_VALUE + CHANGE_VALUE
             );
+            assert_eq!(review.fee_zat, FEE);
         }
 
         #[test]
@@ -1228,6 +1345,87 @@ mod tests {
         fn missing_rcv_is_refused() {
             let error = assert_refused(redact_payee(build_pczt(), |a| a.clear_rcv()));
             assert!(error.contains("MissingValueCommitTrapdoor"), "{error}");
+        }
+    }
+
+    mod fee {
+        use super::*;
+        use crate::test_fixtures::{
+            build_pczt, build_pczt_with, sign_batch_cbor, spoof_ironwood_value_sum,
+            vizor_compact_view, ExtraOutput, FEE,
+        };
+
+        #[test]
+        fn fee_matches_the_fixture_in_full_and_compact_views() {
+            for pczt in [build_pczt(), vizor_compact_view(build_pczt())] {
+                let review = inspect_vizor_batch(sign_batch_cbor(vec![pczt])).unwrap();
+                assert_eq!(review.fee_zat, FEE);
+            }
+        }
+
+        #[test]
+        fn batch_fee_and_outputs_sum_across_transactions() {
+            let cbor = sign_batch_cbor(vec![
+                build_pczt(),
+                vizor_compact_view(build_pczt()),
+                build_pczt(),
+            ]);
+            let review = inspect_vizor_batch(cbor).unwrap();
+            assert_eq!(review.fee_zat, 3 * FEE);
+            let transactions = review
+                .outputs
+                .iter()
+                .map(|output| output.transaction)
+                .collect::<Vec<_>>();
+            assert_eq!(transactions, [1, 1, 2, 2, 3, 3]);
+            assert_eq!(
+                review.visible_output_total_zat,
+                review.outputs.iter().map(|o| o.value_zat).sum::<u64>()
+            );
+        }
+
+        #[test]
+        fn zero_value_outputs_are_hidden_but_counted() {
+            let pczt = build_pczt_with(ExtraOutput::ZeroValue);
+            let cbor = sign_batch_cbor(vec![vizor_compact_view(pczt)]);
+            let review = inspect_vizor_batch(cbor.clone()).unwrap();
+            assert_eq!(review.hidden_zero_value_outputs, 1);
+            assert_eq!(review.outputs.len(), 2);
+            assert!(review.outputs.iter().all(|output| output.value_zat > 0));
+            assert_eq!(review.fee_zat, FEE);
+            assert!(sign_reviewed(cbor).is_ok());
+        }
+
+        #[test]
+        fn declared_value_balance_must_match_the_notes() {
+            for (magnitude, negative) in [(FEE + 2_000, false), (FEE, true)] {
+                let cbor = sign_batch_cbor(vec![spoof_ironwood_value_sum(magnitude, negative)]);
+                let error = inspect_vizor_batch(cbor.clone()).unwrap_err();
+                assert!(
+                    error.contains("value balance its notes do not add up to"),
+                    "{error}"
+                );
+                let digest = digest_of(&cbor);
+                assert_eq!(sign_without_deriving(cbor, digest), ErrorCode::Policy);
+            }
+        }
+
+        #[test]
+        fn negative_or_oversized_fee_is_refused() {
+            assert_eq!(fee_from_balances(FEE.into(), 0), Ok(FEE));
+            assert_eq!(fee_from_balances(-5, 5), Ok(0));
+            assert_eq!(
+                fee_from_balances(10, -20),
+                Err(AMOUNTS_DO_NOT_ADD_UP.to_owned())
+            );
+            assert!(fee_from_balances(u64::MAX.into(), 1).is_err());
+        }
+
+        #[test]
+        fn empty_bundle_must_not_declare_a_balance() {
+            assert!(require_empty_balance(&(0, false), "Orchard").is_ok());
+            assert!(require_empty_balance(&(0, true), "Orchard").is_ok());
+            assert!(require_empty_balance(&(1, false), "Orchard").is_err());
         }
     }
 }

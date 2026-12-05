@@ -65,15 +65,19 @@ const TARGET_HEIGHT: u32 = 4_200_000;
 const NOTE_VALUE: u64 = 1_000_000;
 pub(crate) const PAYMENT_VALUE: u64 = 250_000;
 pub(crate) const CHANGE_VALUE: u64 = NOTE_VALUE - PAYMENT_VALUE - FEE;
-const FEE: u64 = 10_000;
+pub(crate) const FEE: u64 = 10_000;
 const EXTRA_OUTPUT_VALUE: u64 = 50_000;
 
-/// A pool that a coordinator could attach an output to without Zigner showing it.
+/// An extra output to add to the fixture transaction.
 #[derive(Clone, Copy)]
 pub(crate) enum ExtraOutput {
     None,
+    /// A pool a coordinator could attach an output to without Zigner showing it.
     Transparent,
+    /// Likewise.
     Sapling,
+    /// A zero-value Ironwood output to the payee, which moves no funds.
+    ZeroValue,
 }
 
 fn account_fvk() -> FullViewingKey {
@@ -160,6 +164,17 @@ pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
         .unwrap();
     let extra_value = match extra {
         ExtraOutput::None => 0,
+        ExtraOutput::ZeroValue => {
+            builder
+                .add_ironwood_output::<Infallible>(
+                    None,
+                    payee_address(),
+                    Zatoshis::ZERO,
+                    MemoBytes::empty(),
+                )
+                .unwrap();
+            0
+        }
         ExtraOutput::Transparent => {
             builder
                 .add_transparent_output(
@@ -298,9 +313,49 @@ pub(crate) fn spoof_payee_value(pczt: Pczt, spoofed: u64) -> Pczt {
     spoofed_pczt
 }
 
+/// Rewrites the Ironwood bundle's declared `value_sum` (the fixture's fee,
+/// positive) in the serialized PCZT, keeping every note and commitment.
+/// The PCZT role APIs deliberately offer no setter for this field.
+pub(crate) fn spoof_ironwood_value_sum(magnitude: u64, negative: bool) -> Pczt {
+    let mut original = postcard_varint(FEE);
+    original.push(0);
+    let mut replacement = postcard_varint(magnitude);
+    replacement.push(u8::from(negative));
+    assert_eq!(
+        original.len(),
+        replacement.len(),
+        "keep the encoding length"
+    );
+    // The pattern is short; rebuild until it occurs exactly once (the random
+    // parts of a PCZT rarely contain it).
+    for _ in 0..16 {
+        let mut bytes = build_pczt().serialize().unwrap();
+        let positions = bytes
+            .windows(original.len())
+            .enumerate()
+            .filter(|(_, window)| *window == original.as_slice())
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>();
+        if let [position] = positions[..] {
+            bytes[position..position + original.len()].copy_from_slice(&replacement);
+            let spoofed = Pczt::parse(&bytes).unwrap();
+            assert_eq!(*spoofed.ironwood().value_sum(), (magnitude, negative));
+            return spoofed;
+        }
+    }
+    panic!("the value sum encoding was never unambiguous");
+}
+
 /// Postcard encodes `Some(u64)` as a 0x01 tag followed by a LEB128 varint.
-fn postcard_option_u64(mut value: u64) -> Vec<u8> {
+fn postcard_option_u64(value: u64) -> Vec<u8> {
     let mut bytes = vec![0x01];
+    bytes.extend(postcard_varint(value));
+    bytes
+}
+
+/// Postcard encodes a `u64` as a LEB128 varint.
+fn postcard_varint(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
     loop {
         let byte = (value & 0x7f) as u8;
         value >>= 7;

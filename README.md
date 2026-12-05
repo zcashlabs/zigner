@@ -218,6 +218,9 @@ for offline use; their OFL licenses are included in the app’s licenses screen.
 
 Status labels reflect native capability checks, including the debug build’s
 network permission. No sample amounts, fees, signer fingerprints, or QR payloads
-from the reference are used. The current PCZT review cannot reliably distinguish
-all change or reconstruct the full fee; it labels the visible-output total and
-shows request warnings before signing. The app remains testnet-only.
+from the reference are used. The review shows the fee, recomputed from the
+verified note values and checked against each bundle's declared value balance,
+which the signatures commit to. It lists every output that moves funds and
+hides zero-value outputs, counting them. It cannot yet tell your change from
+money you send, so the output total may include change. The app remains
+testnet-only.

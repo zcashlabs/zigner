@@ -7,9 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `decode_batch`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `reject_unreviewable_pools`, `response_fragments`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verified_outputs`, `verify_action_output`, `verify_bundle_outputs`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ScanSession`, `SignedBatch`, `SpendPlan`, `VerifiedOutput`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `decode_batch`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ScanSession`, `SignedBatch`, `SpendPlan`, `VerifiedOutput`, `VerifiedTransaction`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 void resetVizorScan() => RustLib.instance.api.crateApiVizorResetVizorScan();
 
@@ -24,8 +24,19 @@ class BatchReview {
   final int transactionCount;
   final int orchardSpendCount;
   final int ironwoodSpendCount;
+
+  /// The sum of every output's value, change included.
   final BigInt visibleOutputTotalZat;
-  final List<String> outputs;
+
+  /// The fee the whole batch pays, as the signatures commit to it.
+  final BigInt feeZat;
+
+  /// Every non-zero output, in request order.
+  final List<ReviewedOutput> outputs;
+
+  /// Zero-value outputs (padding and self-paired actions), which move no
+  /// funds and are not listed.
+  final int hiddenZeroValueOutputs;
   final String requestDigest;
   final List<String> warnings;
 
@@ -35,7 +46,9 @@ class BatchReview {
     required this.orchardSpendCount,
     required this.ironwoodSpendCount,
     required this.visibleOutputTotalZat,
+    required this.feeZat,
     required this.outputs,
+    required this.hiddenZeroValueOutputs,
     required this.requestDigest,
     required this.warnings,
   });
@@ -47,7 +60,9 @@ class BatchReview {
       orchardSpendCount.hashCode ^
       ironwoodSpendCount.hashCode ^
       visibleOutputTotalZat.hashCode ^
+      feeZat.hashCode ^
       outputs.hashCode ^
+      hiddenZeroValueOutputs.hashCode ^
       requestDigest.hashCode ^
       warnings.hashCode;
 
@@ -61,9 +76,46 @@ class BatchReview {
           orchardSpendCount == other.orchardSpendCount &&
           ironwoodSpendCount == other.ironwoodSpendCount &&
           visibleOutputTotalZat == other.visibleOutputTotalZat &&
+          feeZat == other.feeZat &&
           outputs == other.outputs &&
+          hiddenZeroValueOutputs == other.hiddenZeroValueOutputs &&
           requestDigest == other.requestDigest &&
           warnings == other.warnings;
+}
+
+/// One output that moves funds, verified against its commitments.
+class ReviewedOutput {
+  /// The transaction in the batch that holds this output, counted from 1.
+  final int transaction;
+
+  /// Whether the output is in the Ironwood pool (otherwise Orchard).
+  final bool ironwood;
+  final BigInt valueZat;
+  final String address;
+
+  const ReviewedOutput({
+    required this.transaction,
+    required this.ironwood,
+    required this.valueZat,
+    required this.address,
+  });
+
+  @override
+  int get hashCode =>
+      transaction.hashCode ^
+      ironwood.hashCode ^
+      valueZat.hashCode ^
+      address.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReviewedOutput &&
+          runtimeType == other.runtimeType &&
+          transaction == other.transaction &&
+          ironwood == other.ironwood &&
+          valueZat == other.valueZat &&
+          address == other.address;
 }
 
 class UrScanProgress {
