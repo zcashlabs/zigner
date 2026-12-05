@@ -65,14 +65,34 @@ class VaultCipherTest {
         }
     }
 
-    @Test fun unlockProofOnlyEverInitializesForEncryption() {
+    @Test fun unlockAndEraseOnlyEverInitializeForEncryption() {
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
-        val trace = Trace()
-        val proof = VaultCipher.unlockProof(key, AuthPerUseCipher(trace))
-        assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}"), trace.events)
-        trace.authorized = true
-        VaultCipher.completeUnlockProof(proof)
-        assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}", "aad", "finish"), trace.events)
-        assertFalse(trace.events.contains("init:${Cipher.DECRYPT_MODE}"))
+        for (method in listOf("unlock", "erase")) {
+            val trace = Trace()
+            val proof = VaultCipher.forPrompt(method, key, ByteArray(12), AuthPerUseCipher(trace))
+            assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}"), trace.events)
+            trace.authorized = true
+            VaultCipher.completeAuthProof(proof)
+            assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}", "aad", "finish"), trace.events)
+            assertFalse(method, trace.events.contains("init:${Cipher.DECRYPT_MODE}"))
+        }
+    }
+
+    @Test fun onlySeedReadingMethodsDecrypt() {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        assertEquals(setOf("exportAccount", "signBatch", "practiceBackup"), VaultCipher.DECRYPTING)
+        assertTrue((VaultCipher.DECRYPTING intersect VaultCipher.PROOF_ONLY).isEmpty())
+        for (method in VaultCipher.DECRYPTING) {
+            val trace = Trace()
+            VaultCipher.forPrompt(method, key, ByteArray(12), AuthPerUseCipher(trace))
+            assertEquals(method, listOf("init:${Cipher.DECRYPT_MODE}"), trace.events)
+        }
+        for (method in listOf("save", "lock", "unknown")) {
+            val trace = Trace()
+            assertThrows(IllegalArgumentException::class.java) {
+                VaultCipher.forPrompt(method, key, ByteArray(12), AuthPerUseCipher(trace))
+            }
+            assertTrue(trace.events.isEmpty())
+        }
     }
 }

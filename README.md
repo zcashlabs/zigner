@@ -34,7 +34,8 @@ are implemented in Rust and exposed through `flutter_rust_bridge`.
 - Practice a three-word paper-backup check without displaying the stored phrase.
   Imported signers show backup unchecked until this succeeds.
 - Erase a signer only after a backup acknowledgement, typing `erase`, and
-  authenticated vault decryption. Erasure destroys the Keystore key and local ciphertext.
+  Android authentication. Erase proves authentication with an encryption, never
+  decrypts the vault, and destroys the Keystore key and local ciphertext.
 - Export account 0's testnet UFVK as an animated `zcash-accounts` UR.
 - Import that watch-only account into the compatible Vizor desktop prototype.
 - Scan animated `zcash-sign-batch` requests containing compact PCZTs.
