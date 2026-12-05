@@ -28,7 +28,7 @@ enum _SetupStep {
 
 /// Shown when the change-detection prompt was cancelled during setup.
 const detectionNotOnYet =
-    'Change detection is not on yet. You can try again now or turn it on later in Settings.';
+    'Change detection is not on yet. Unlock again to finish setting up your signer.';
 
 class ProvisionScreen extends StatefulWidget {
   const ProvisionScreen({
@@ -58,8 +58,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _written = false,
       _revealed = false,
       _usePassphrase = false,
-      _verified = false,
-      _changeDetection = false;
+      _verified = false;
   int _epoch = 0;
   String? _error;
 
@@ -76,12 +75,9 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached;
     if (leaving && _step == _SetupStep.detect && !_busy) {
-      // The signer is saved. Android drops the pending keys when Zigner
-      // leaves, so finish setup with change detection off.
-      setState(() {
-        _changeDetection = false;
-        _step = _SetupStep.ready;
-      });
+      // The signer is saved, but Android drops the pending keys when Zigner
+      // leaves. Finish setup; the first review offers the repair.
+      setState(() => _step = _SetupStep.ready);
       return;
     }
     if (leaving && _step != _SetupStep.ready && _step != _SetupStep.detect) {
@@ -235,32 +231,20 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     try {
       await _vault.sealViewKeys();
     } on PlatformException catch (e) {
-      // Cancelled: the signer stays saved, and both choices stay available.
+      // Cancelled: the signer stays saved; the user unlocks again.
       if (e.code == 'AUTH_CANCELLED') {
         if (mounted) setState(() => _error = detectionNotOnYet);
         return;
       }
       if (e.message == sealExpired) {
         // Android already dropped the keys: retrying cannot work.
-        if (mounted) {
-          _changeDetection = false;
-          _go(_SetupStep.ready);
-        }
+        if (mounted) _go(_SetupStep.ready);
         return;
       }
       rethrow;
     }
-    if (!mounted) return;
-    _changeDetection = true;
-    _go(_SetupStep.ready);
+    if (mounted) _go(_SetupStep.ready);
   }, authenticating: true);
-
-  Future<void> _skipChangeDetection() => _run(() async {
-    await _vault.discardDraft();
-    if (!mounted) return;
-    _changeDetection = false;
-    _go(_SetupStep.ready);
-  });
   void _back() {
     if (_busy) return;
     switch (_step) {
@@ -785,24 +769,10 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         ),
       ),
       SignerCard(
-        child: Column(
-          children: [
-            InfoRow(
-              icon: Icons.key_outlined,
-              title: 'Main account',
-              detail: 'Zcash Testnet · ${widget.status.protectionLabel}',
-            ),
-            InfoRow(
-              icon: Icons.call_split_rounded,
-              title: _changeDetection
-                  ? 'Change detection on'
-                  : 'Change detection off',
-              detail: _changeDetection
-                  ? 'Zigner labels change and your own addresses when you review a request.'
-                  : 'Reviews will list every output without labels. Turn it on in Settings.',
-              color: _changeDetection ? SignerColors.mint : SignerColors.gold,
-            ),
-          ],
+        child: InfoRow(
+          icon: Icons.key_outlined,
+          title: 'Main account',
+          detail: 'Zcash Testnet · ${widget.status.protectionLabel}',
         ),
       ),
     ],
@@ -880,11 +850,6 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         'Unlock to finish',
         _sealViewKeys,
         icon: Icons.fingerprint_rounded,
-      ),
-      const SizedBox(height: 8),
-      TextButton(
-        onPressed: _busy ? null : _skipChangeDetection,
-        child: const Text('Skip for now'),
       ),
     ],
     _SetupStep.ready => [

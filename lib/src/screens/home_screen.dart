@@ -77,11 +77,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => SettingsScreen(
-          onLock: widget.onLock,
-          onErased: widget.onErased,
-          changeDetection: _status.changeDetection,
-        ),
+        builder: (_) =>
+            SettingsScreen(onLock: widget.onLock, onErased: widget.onErased),
       ),
     );
     if (mounted) await _refreshStatus();
@@ -203,13 +200,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 : Icons.edit_note_rounded,
             _status.backupChecked ? 'Backup checked' : 'Backup not checked',
             warning: !_status.backupChecked,
-          ),
-          _chip(
-            Icons.call_split_rounded,
-            _status.changeDetection
-                ? 'Change detection on'
-                : 'Change detection off',
-            warning: !_status.changeDetection,
           ),
         ],
       ),

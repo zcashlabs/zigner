@@ -335,11 +335,11 @@ class SeedVault {
 /// signer's (`E_REVIEW`). The review was wrong, so the screen must not return to it.
 const reviewLabelsRefused =
     'Your signer could not confirm the change labels you reviewed. Nothing was signed. '
-    'Change detection has been turned off; turn it on again in Settings.';
+    'Change detection has been turned off until you turn it on again from a review.';
 
 /// Android's reply when a change-detection seal finds no pending keys.
 const sealExpired =
-    'This step expired. You can turn on change detection later in Settings.';
+    'This step expired. You can turn on change detection later from a review.';
 
 String vaultErrorMessage(Object error) => switch (error) {
   VaultInterrupted(:final message) => message,

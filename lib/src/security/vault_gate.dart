@@ -192,7 +192,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
         ),
       ),
       const QuietNotice(
-        'Use your fingerprint or device screen lock. With change detection on, unlocking opens a view-only key so Zigner can recognise your change. Your recovery phrase stays locked, and Zigner asks again before signing or showing account data.',
+        'Use your fingerprint or device screen lock. Unlocking opens a view-only key so Zigner can recognise your change. Your recovery phrase stays locked, and Zigner asks again before signing or showing account data.',
       ),
       if (_error != null) ...[
         const SizedBox(height: 20),

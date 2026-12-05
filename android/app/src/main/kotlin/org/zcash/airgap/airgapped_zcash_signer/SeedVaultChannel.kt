@@ -632,7 +632,7 @@ internal class SeedVaultChannel(
         private const val VIEW_ALIAS = "zigner.view-keys.aes256.v1"
         /** Methods that handle viewing-key plaintext; a best-effort GC follows them. */
         private val HANDLES_KEYS = setOf("unlock", "save", "sealViewKeys")
-        const val SEAL_EXPIRED = "This step expired. You can turn on change detection later in Settings."
+        const val SEAL_EXPIRED = "This step expired. You can turn on change detection later from a review."
         const val VIEW_KEYS_DAMAGED = "Change detection data failed its integrity check and was removed. Unlock again."
         private const val MAX_BATCH_CBOR_BYTES = 80 * 1024
         private val DIGEST_HEX = Regex("^[0-9a-f]{64}$")

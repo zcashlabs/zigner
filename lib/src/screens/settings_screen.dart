@@ -8,32 +8,13 @@ import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
 import 'account_export_screen.dart';
 
-class SettingsScreen extends StatefulWidget {
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
     required this.onLock,
     required this.onErased,
-    this.changeDetection = false,
   });
   final VoidCallback onLock, onErased;
-  final bool changeDetection;
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
-
-class _SettingsScreenState extends State<SettingsScreen> {
-  late bool _changeDetection = widget.changeDetection;
-  VoidCallback get onLock => widget.onLock;
-  VoidCallback get onErased => widget.onErased;
-
-  Future<void> _turnOn() async {
-    final on = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => const ChangeDetectionScreen()),
-    );
-    if (on == true && mounted) setState(() => _changeDetection = true);
-  }
-
   @override
   Widget build(BuildContext context) => SignerPage(
     onBack: () => Navigator.pop(context),
@@ -66,13 +47,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           MaterialPageRoute(builder: (_) => const PracticeBackupScreen()),
         ),
       ),
-      _row(
-        context,
-        Icons.call_split_rounded,
-        'Change detection',
-        _changeDetection ? 'On' : 'Off · tap to turn on',
-        _changeDetection ? null : _turnOn,
-      ),
       const Divider(height: 32),
       _row(
         context,
@@ -102,7 +76,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     IconData icon,
     String title,
     String detail,
-    VoidCallback? action,
+    VoidCallback action,
   ) => ListTile(
     contentPadding: const EdgeInsets.symmetric(vertical: 8),
     leading: Icon(icon, color: SignerColors.mint),
@@ -111,14 +85,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       style: const TextStyle(fontSize: 15, color: SignerColors.text),
     ),
     subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
-    trailing: action == null
-        ? null
-        : const Icon(Icons.chevron_right_rounded, size: 20),
+    trailing: const Icon(Icons.chevron_right_rounded, size: 20),
     onTap: action,
   );
 }
 
-/// Turns change detection on again: one prompt decrypts the signer to derive
+/// Repairs change detection, which is always on, if its stored keys were
+/// lost or damaged: one prompt decrypts the signer to derive
 /// the view-only keys, a second seals them under their own hardware key.
 /// Pops `true` once it is on.
 class ChangeDetectionScreen extends StatefulWidget {

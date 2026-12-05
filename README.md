@@ -35,7 +35,8 @@ are implemented in Rust and exposed through `flutter_rust_bridge`.
   signing and account export still require fresh authentication.
 - Change detection: label each output as sent to others, to one of this
   account's own addresses, or change, from the signer's own viewing keys.
-  Setup asks for one extra unlock to turn it on; Settings can turn it on later.
+  It is always on: setup asks for one extra unlock to store the view-only key.
+  If that key is ever lost or damaged, a review offers to repair it.
 - Practice a three-word paper-backup check without displaying the stored phrase.
   Imported signers show backup unchecked until this succeeds.
 - Erase a signer only after a backup acknowledgement, typing `erase`, and

@@ -17,7 +17,7 @@ internal object NativeErrors {
     private val codes = setOf(PAYLOAD, POLICY, DIGEST, ACCOUNT, REVIEW, VIEWKEYS, INTERRUPTED, INTERNAL)
 
     // Dart matches this text exactly (seed_vault.dart `reviewLabelsRefused`); keep it on one line.
-    const val REVIEW_MESSAGE = "Your signer could not confirm the change labels you reviewed. Nothing was signed. Change detection has been turned off; turn it on again in Settings."
+    const val REVIEW_MESSAGE = "Your signer could not confirm the change labels you reviewed. Nothing was signed. Change detection has been turned off until you turn it on again from a review."
 
     const val NOT_READY = "Zigner's signing component could not start. Reinstall the app."
 

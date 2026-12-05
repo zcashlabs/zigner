@@ -348,7 +348,6 @@ void main() {
 
     testWidgets('locking wipes the session keys first', (tester) async {
       await unlockedGate(tester, changeDetection: true);
-      expect(find.text('Change detection on'), findsOneWidget);
       expect(wipes, 0);
       background(tester);
       resume(tester);
@@ -357,12 +356,9 @@ void main() {
       expect(wipes, 1);
     });
 
-    testWidgets('the unlock result, not the stored file, sets the chip', (
-      tester,
-    ) async {
-      // The file was stored but unlock fell back (damaged): detection is off.
-      await unlockedGate(tester);
-      expect(find.text('Change detection off'), findsOneWidget);
+    testWidgets('home shows no change detection chip', (tester) async {
+      await unlockedGate(tester, changeDetection: true);
+      expect(find.textContaining('Change detection'), findsNothing);
     });
   });
 }
