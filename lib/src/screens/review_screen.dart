@@ -96,6 +96,15 @@ class _ReviewScreenState extends State<ReviewScreen> {
         if (!review.labelled || output.kind == OutputKind.sentToOthers)
           (labels[i], output),
     ];
+    // Outputs that stay in the account are shown here only for their memo:
+    // every memo in the request is read before signing.
+    final ownMemos = [
+      if (review.labelled)
+        for (final output in review.outputs)
+          if (output.kind != OutputKind.sentToOthers &&
+              output.memoKind != MemoKind.none)
+            output,
+    ];
     final body = summaryBody(review);
     return PopScope(
       canPop: !_signing,
@@ -165,6 +174,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     // One recipient: its amount is the headline above.
                     amount: listed.length > 1 ? output.valueZat : null,
                     address: output.address,
+                    memoKind: output.memoKind,
+                    memo: output.memo,
+                  ),
+                ],
+                for (final output in ownMemos) ...[
+                  const SizedBox(height: 14),
+                  _AddressWell(
+                    caption: ownMemoCaption(output, review.transactionCount),
+                    amount: output.valueZat,
+                    address: output.address,
+                    memoKind: output.memoKind,
+                    memo: output.memo,
                   ),
                 ],
                 const SizedBox(height: 14),
@@ -345,10 +366,6 @@ class ReviewDetailsScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (review.hiddenZeroValueOutputs > 0) ...[
-          const SizedBox(height: 12),
-          QuietNotice(hiddenOutputsNotice(review.hiddenZeroValueOutputs)),
-        ],
         if (review.labelled) ...[
           const SizedBox(height: 12),
           const QuietNotice(otherWalletNote),
@@ -507,6 +524,17 @@ List<String> outputLabels(List<ReviewedOutput> outputs, int transactionCount) {
 String feeLabel(int transactionCount) =>
     transactionCount > 1 ? 'Network fee (all transactions)' : 'Network fee';
 
+/// The caption of an output that stays in the account, shown for its memo.
+@visibleForTesting
+String ownMemoCaption(ReviewedOutput output, int transactionCount) {
+  final what = output.kind == OutputKind.change
+      ? 'Change back to you'
+      : 'To your own address';
+  return transactionCount > 1
+      ? 'Transaction ${output.transaction} · $what'
+      : what;
+}
+
 /// The words above the summary's amount.
 @visibleForTesting
 String summaryHeading(BatchReview review) => !review.labelled
@@ -556,11 +584,6 @@ const detectionOffNotice = 'Change detection is off on this phone.';
 const sessionWipedNotice = 'Lock and unlock Zigner to label your change.';
 const otherWalletNote =
     'An address that is yours in another wallet or another account is shown as sent.';
-
-@visibleForTesting
-String hiddenOutputsNotice(int count) => count == 1
-    ? '1 zero-value output is hidden. It moves no funds.'
-    : '$count zero-value outputs are hidden. They move no funds.';
 
 /// `250,000 zat`.
 @visibleForTesting
@@ -653,14 +676,92 @@ class ReviewAddress extends StatelessWidget {
   }
 }
 
+/// Shows memo text as plain, inert text: characters that are invisible or that
+/// reorder text (bidi controls, zero-width and control characters) are shown
+/// as their code, so a memo cannot disguise what it says. Line breaks and tabs
+/// are kept.
+@visibleForTesting
+String visibleMemoText(String text) => text.replaceAllMapped(
+  RegExp(
+    r'[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F'
+    r'\u2028-\u202E\u2060-\u2069\uFEFF]',
+  ),
+  (m) =>
+      '⟨U+${m[0]!.codeUnitAt(0).toRadixString(16).toUpperCase().padLeft(4, '0')}⟩',
+);
+
+/// The memo an output carries to its recipient, as decrypted from the
+/// transaction being signed.
+class ReviewMemo extends StatelessWidget {
+  const ReviewMemo(this.kind, this.memo, {super.key});
+  final MemoKind kind;
+  final String memo;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final binary = kind == MemoKind.binary;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        // Drawn on an address well: the card colour sets it apart.
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.notes_rounded,
+                  size: 14,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    binary
+                        ? 'Memo · not text, ${memo.length ~/ 2} bytes'
+                        : 'Memo',
+                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            SelectableText(
+              binary ? memo : visibleMemoText(memo),
+              style: binary
+                  ? TextStyle(
+                      fontFamily: 'GeistMono',
+                      fontSize: 11,
+                      height: 16 / 11,
+                      color: colors.onSurfaceVariant,
+                    )
+                  : theme.textTheme.bodyMedium,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _AddressWell extends StatelessWidget {
   const _AddressWell({
     required this.caption,
     required this.address,
     this.amount,
+    this.memoKind = MemoKind.none,
+    this.memo = '',
   });
   final String caption, address;
   final BigInt? amount;
+  final MemoKind memoKind;
+  final String memo;
 
   @override
   Widget build(BuildContext context) {
@@ -697,6 +798,10 @@ class _AddressWell extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             ReviewAddress(address),
+            if (memoKind != MemoKind.none) ...[
+              const SizedBox(height: 10),
+              ReviewMemo(memoKind, memo),
+            ],
           ],
         ),
       ),

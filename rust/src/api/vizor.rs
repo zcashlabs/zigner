@@ -84,6 +84,17 @@ pub enum OutputKind {
     Unlabelled,
 }
 
+/// What an output's memo holds (ZIP 302).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoKind {
+    /// No memo.
+    None,
+    /// UTF-8 text.
+    Text,
+    /// Bytes that are not text: arbitrary data or a format not yet defined.
+    Binary,
+}
+
 /// One output that moves funds, verified against its commitments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedOutput {
@@ -94,6 +105,11 @@ pub struct ReviewedOutput {
     pub value_zat: u64,
     pub address: String,
     pub kind: OutputKind,
+    pub memo_kind: MemoKind,
+    /// The memo, decrypted from the note ciphertext the transaction carries:
+    /// the text, or for a binary memo its bytes in hex without the trailing
+    /// zero padding. Empty when there is no memo.
+    pub memo: String,
 }
 
 #[derive(Debug, Clone)]
@@ -390,6 +406,100 @@ struct VerifiedOutput {
     value: u64,
     address: String,
     recipient: orchard::Address,
+    memo: DisplayedMemo,
+}
+
+/// A memo as the review shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DisplayedMemo {
+    kind: MemoKind,
+    text: String,
+}
+
+impl DisplayedMemo {
+    const NONE: Self = Self {
+        kind: MemoKind::None,
+        text: String::new(),
+    };
+
+    /// Reads a 512-byte memo field per ZIP 302.
+    fn parse(bytes: &[u8; 512]) -> Self {
+        use zcash_protocol::memo::{Memo, MemoBytes};
+        let parsed = MemoBytes::from_bytes(bytes)
+            .ok()
+            .and_then(|memo| Memo::try_from(&memo).ok());
+        match parsed {
+            Some(Memo::Empty) => Self::NONE,
+            Some(Memo::Text(text)) => Self {
+                kind: MemoKind::Text,
+                text: text.trim_end_matches('\0').to_owned(),
+            },
+            // Arbitrary data, a future format, or text that is not valid UTF-8.
+            _ => {
+                let used = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+                Self {
+                    kind: MemoKind::Binary,
+                    text: hex::encode(&bytes[..used]),
+                }
+            }
+        }
+    }
+}
+
+/// Decrypts the output's note ciphertext with the sender's ephemeral key,
+/// which `rseed` and the spent nullifier determine, and returns its memo.
+///
+/// The ciphertext is what the recipient receives, and the sighash commits to
+/// it. Decryption succeeds only if it holds exactly the committed note (the
+/// library checks the decrypted note against `cmx` and the ephemeral key), so
+/// the memo returned is the one being signed.
+fn recover_memo(action: &orchard::pczt::Action) -> Result<[u8; 512], String> {
+    use orchard::note::{Nullifier, RandomSeed, Rho};
+    use orchard::note_encryption::{IronwoodDomain, OrchardDomain};
+    use orchard::NoteVersion;
+    use zcash_note_encryption::{try_output_recovery_with_pkd_esk, Domain};
+
+    let output = action.output();
+    let (Some(recipient), Some(value), Some(rseed)) =
+        (output.recipient(), output.value(), output.rseed())
+    else {
+        return Err("lacks the data needed to read its memo".to_owned());
+    };
+    let nullifier: &Nullifier = action.spend().nullifier();
+    let rho = Option::<Rho>::from(Rho::from_bytes(&nullifier.to_bytes()))
+        .ok_or_else(|| "has an invalid nullifier".to_owned())?;
+    let rseed: RandomSeed = *rseed;
+    let note = Option::from(orchard::Note::from_parts(
+        *recipient,
+        *value,
+        rho,
+        rseed,
+        *output.note_version(),
+    ))
+    .ok_or_else(|| "has an invalid output note".to_owned())?;
+    let recovered = match output.note_version() {
+        NoteVersion::V2 => {
+            let esk = OrchardDomain::derive_esk(&note).expect("Orchard notes derive esk");
+            try_output_recovery_with_pkd_esk(
+                &OrchardDomain::for_pczt_action(action),
+                OrchardDomain::get_pk_d(&note),
+                esk,
+                action,
+            )
+        }
+        NoteVersion::V3 => {
+            let esk = IronwoodDomain::derive_esk(&note).expect("Ironwood notes derive esk");
+            try_output_recovery_with_pkd_esk(
+                &IronwoodDomain::for_pczt_action(action),
+                IronwoodDomain::get_pk_d(&note),
+                esk,
+                action,
+            )
+        }
+    };
+    recovered
+        .map(|(_, _, memo)| memo)
+        .ok_or_else(|| "has a note ciphertext that does not hold its committed note".to_owned())
 }
 
 /// The verified outputs of one transaction and the fee it pays.
@@ -523,6 +633,13 @@ fn verify_action(
     else {
         return Err("lacks its recipient or a note value".to_owned());
     };
+    // A zero-value output moves no funds and is not listed; the builder may
+    // randomize its ciphertext, so it carries no memo to read.
+    let memo = if value.inner() == 0 {
+        DisplayedMemo::NONE
+    } else {
+        DisplayedMemo::parse(&recover_memo(action)?)
+    };
     Ok((
         within_money_supply(spent.inner())?,
         VerifiedOutput {
@@ -530,6 +647,7 @@ fn verify_action(
             value: within_money_supply(value.inner())?,
             address: display_address(output.user_address().as_deref(), recipient)?,
             recipient: *recipient,
+            memo,
         },
     ))
 }
@@ -677,6 +795,7 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
             value,
             address,
             recipient,
+            memo,
         } in verified.outputs
         {
             if ironwood {
@@ -695,6 +814,8 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
                 value_zat: value,
                 address,
                 kind: OutputKind::Unlabelled,
+                memo_kind: memo.kind,
+                memo: memo.text,
             });
             listed.push(recipient);
             visible_output_total = visible_output_total
@@ -1607,6 +1728,8 @@ mod tests {
                 value_zat,
                 address,
                 kind: OutputKind::Unlabelled,
+                memo_kind: MemoKind::None,
+                memo: String::new(),
             };
             let mut outputs = review.outputs.clone();
             outputs.sort_by_key(|output| output.value_zat);
@@ -1817,6 +1940,103 @@ mod tests {
         }
     }
 
+    /// Memos are decrypted from the note ciphertext the signature commits to.
+    mod memos {
+        use std::str::FromStr;
+
+        use zcash_protocol::memo::{Memo, MemoBytes};
+
+        use super::*;
+        use crate::test_fixtures::{
+            build_pczt, build_pczt_with_memo, sign_batch_cbor, tamper_payee_ciphertext,
+            vizor_compact_view, PAYMENT_VALUE,
+        };
+
+        fn payee(review: &BatchReview) -> &ReviewedOutput {
+            review
+                .outputs
+                .iter()
+                .find(|output| output.value_zat == PAYMENT_VALUE)
+                .expect("the payment is listed")
+        }
+
+        fn text(memo: &str) -> MemoBytes {
+            MemoBytes::from(&Memo::from_str(memo).unwrap())
+        }
+
+        #[test]
+        fn a_text_memo_is_shown_and_change_has_none() {
+            let message = "Invoice 42 · thanks!\nSecond line";
+            for pczt in [
+                build_pczt_with_memo(text(message)),
+                vizor_compact_view(build_pczt_with_memo(text(message))),
+            ] {
+                let review = review_with(&sign_batch_cbor(vec![pczt]), None).unwrap();
+                assert_eq!(payee(&review).memo_kind, MemoKind::Text);
+                assert_eq!(payee(&review).memo, message);
+                for output in review.outputs.iter().filter(|o| o.value_zat != PAYMENT_VALUE) {
+                    assert_eq!(output.memo_kind, MemoKind::None);
+                    assert!(output.memo.is_empty());
+                }
+            }
+        }
+
+        #[test]
+        fn an_empty_memo_is_none() {
+            let review = review_with(&sign_batch_cbor(vec![build_pczt()]), None).unwrap();
+            assert_eq!(payee(&review).memo_kind, MemoKind::None);
+            assert!(payee(&review).memo.is_empty());
+        }
+
+        #[test]
+        fn binary_memos_are_shown_as_hex_without_padding() {
+            let mut bytes = [0u8; 512];
+            bytes[..4].copy_from_slice(&[0xff, 0x01, 0x02, 0x03]);
+            let memo = MemoBytes::from_bytes(&bytes).unwrap();
+            let review =
+                review_with(&sign_batch_cbor(vec![build_pczt_with_memo(memo)]), None).unwrap();
+            assert_eq!(payee(&review).memo_kind, MemoKind::Binary);
+            assert_eq!(payee(&review).memo, "ff010203");
+        }
+
+        #[test]
+        fn memo_parsing_follows_zip_302() {
+            let mut bytes = [0u8; 512];
+            bytes[0] = 0xf6;
+            assert_eq!(DisplayedMemo::parse(&bytes), DisplayedMemo::NONE);
+            // A future format.
+            bytes[0] = 0xf5;
+            assert_eq!(DisplayedMemo::parse(&bytes).kind, MemoKind::Binary);
+            assert_eq!(DisplayedMemo::parse(&bytes).text, "f5");
+            // Not valid UTF-8, though it starts like text.
+            bytes[..2].copy_from_slice(&[0x61, 0xc3]);
+            assert_eq!(DisplayedMemo::parse(&bytes).kind, MemoKind::Binary);
+            // Text.
+            let mut text = [0u8; 512];
+            text[..2].copy_from_slice(b"hi");
+            assert_eq!(
+                DisplayedMemo::parse(&text),
+                DisplayedMemo {
+                    kind: MemoKind::Text,
+                    text: "hi".to_owned()
+                }
+            );
+        }
+
+        /// A coordinator cannot show one memo and sign another: the memo is
+        /// read from the ciphertext the sighash covers, and a ciphertext
+        /// that does not hold the committed note is refused.
+        #[test]
+        fn a_ciphertext_that_does_not_decrypt_is_refused() {
+            let pczt = tamper_payee_ciphertext(build_pczt_with_memo(text("pay me")));
+            let error = review_with(&sign_batch_cbor(vec![pczt]), None).unwrap_err();
+            assert!(
+                error.contains("note ciphertext that does not hold its committed note"),
+                "{error}"
+            );
+        }
+    }
+
     /// Change detection: labels come only from this signer's own keys, and
     /// a signature exists only if the labels shown equal those the seed gives.
     mod labels {
@@ -1947,6 +2167,8 @@ mod tests {
                         value_zat: MIGRATED_VALUE,
                         address: review.outputs[0].address.clone(),
                         kind: OutputKind::OwnAddress,
+                        memo_kind: MemoKind::None,
+                        memo: String::new(),
                     }]
                 );
                 assert!(review.hidden_zero_value_outputs >= 2);

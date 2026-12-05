@@ -1946,6 +1946,7 @@ dependencies = [
  "ur",
  "ur-registry",
  "zakura-keys",
+ "zakura-note-encryption",
  "zakura-orchard",
  "zakura-pczt",
  "zakura-primitives",

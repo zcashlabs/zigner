@@ -11,12 +11,16 @@ void main() {
     int zats,
     String address, [
     OutputKind kind = OutputKind.unlabelled,
+    MemoKind memoKind = MemoKind.none,
+    String memo = '',
   ]) => ReviewedOutput(
     transaction: transaction,
     ironwood: true,
     valueZat: BigInt.from(zats),
     address: address,
     kind: kind,
+    memoKind: memoKind,
+    memo: memo,
   );
 
   BigInt total(List<ReviewedOutput> outputs, OutputKind kind) => outputs
@@ -252,13 +256,10 @@ void main() {
     expect(find.text('Transaction 1 · Output 1 · Ironwood'), findsOneWidget);
     expect(find.text('Transaction 2 · Output 1 · Ironwood'), findsOneWidget);
     expect(find.text('Transaction 2 · Output 2 · Ironwood'), findsOneWidget);
-    expect(
-      find.text('1 zero-value output is hidden. It moves no funds.'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('zero-value'), findsNothing);
   });
 
-  testWidgets('a batch counts hidden outputs and the fee for all', (
+  testWidgets('a batch hides zero-value outputs and the fee is for all', (
     tester,
   ) async {
     await show(
@@ -274,10 +275,106 @@ void main() {
     expect(find.text('Network fee (all transactions)'), findsOneWidget);
     expect(find.text('0.0002 ZEC'), findsOneWidget);
     await openDetails(tester);
-    expect(
-      find.text('3 zero-value outputs are hidden. They move no funds.'),
-      findsOneWidget,
+    expect(find.textContaining('zero-value'), findsNothing);
+  });
+
+  testWidgets('a memo shows on the signing screen, not in the details', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      review(
+        labelled: true,
+        outputs: [
+          output(
+            1,
+            250000,
+            'utest1payee',
+            OutputKind.sentToOthers,
+            MemoKind.text,
+            'Invoice 42',
+          ),
+          output(1, 740000, 'utest1change', OutputKind.change),
+        ],
+      ),
     );
+    expect(find.text('Memo'), findsOneWidget);
+    expect(find.text('Invoice 42'), findsOneWidget);
+    expect(find.text('Change back to you'), findsNothing);
+    await openDetails(tester);
+    expect(find.byType(ReviewMemo), findsNothing);
+  });
+
+  testWidgets('a memo on an output that stays in the account is shown too', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      review(
+        labelled: true,
+        outputs: [
+          output(
+            1,
+            500000,
+            'utest1own',
+            OutputKind.ownAddress,
+            MemoKind.text,
+            'Note to self',
+          ),
+          output(
+            1,
+            490000,
+            'utest1change',
+            OutputKind.change,
+            MemoKind.text,
+            'Change memo',
+          ),
+        ],
+      ),
+    );
+    expect(find.text('To your own address'), findsOneWidget);
+    expect(find.text('Note to self'), findsOneWidget);
+    expect(find.text('Change back to you'), findsOneWidget);
+    expect(find.text('Change memo'), findsOneWidget);
+    expect(find.text('0.005 ZEC'), findsOneWidget);
+  });
+
+  testWidgets('no memo, no memo section', (tester) async {
+    await show(
+      tester,
+      review(
+        labelled: true,
+        outputs: [output(1, 250000, 'utest1payee', OutputKind.sentToOthers)],
+      ),
+    );
+    expect(find.byType(ReviewMemo), findsNothing);
+  });
+
+  testWidgets('a binary memo shows its size and hex', (tester) async {
+    await show(
+      tester,
+      review(
+        outputs: [
+          output(
+            1,
+            250000,
+            'utest1payee',
+            OutputKind.unlabelled,
+            MemoKind.binary,
+            'ff010203',
+          ),
+        ],
+      ),
+    );
+    expect(find.text('Memo · not text, 4 bytes'), findsOneWidget);
+    expect(find.text('ff010203'), findsOneWidget);
+  });
+
+  test('memo text cannot hide or reorder what it says', () {
+    expect(visibleMemoText('Pay\nme\tnow'), 'Pay\nme\tnow');
+    expect(visibleMemoText('abc\u202Edcba'), 'abc⟨U+202E⟩dcba');
+    expect(visibleMemoText('a\u200Bb\u0000c'), 'a⟨U+200B⟩b⟨U+0000⟩c');
+    expect(visibleMemoText('Zcash ⚡ ok'), 'Zcash ⚡ ok');
   });
 
   test('labels and notices', () {
@@ -287,6 +384,8 @@ void main() {
       valueZat: BigInt.one,
       address: 'x',
       kind: OutputKind.unlabelled,
+      memoKind: MemoKind.none,
+      memo: '',
     );
     expect(outputLabels([orchard], 1), ['Output 1 · Orchard']);
     expect(outputLabels([orchard, orchard, output(2, 1, 'y')], 2), [
@@ -295,10 +394,6 @@ void main() {
       'Transaction 2 · Output 1 · Ironwood',
     ]);
     expect(feeLabel(1), 'Network fee');
-    expect(
-      hiddenOutputsNotice(1),
-      '1 zero-value output is hidden. It moves no funds.',
-    );
     expect(formatZat(BigInt.from(250000)), '250,000 zat');
     expect(formatZat(BigInt.from(999)), '999 zat');
     expect(formatZat(BigInt.from(1000000)), '1,000,000 zat');

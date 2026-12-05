@@ -141,16 +141,21 @@ pub(crate) fn build_pczt() -> Pczt {
 /// Like [`build_pczt`], plus an optional output in another pool, funded from
 /// change.
 pub(crate) fn build_pczt_with(extra: ExtraOutput) -> Pczt {
-    build(extra, payee_address())
+    build(extra, payee_address(), MemoBytes::empty())
+}
+
+/// Like [`build_pczt`], with `memo` on the payment.
+pub(crate) fn build_pczt_with_memo(memo: MemoBytes) -> Pczt {
+    build(ExtraOutput::None, payee_address(), memo)
 }
 
 /// Like [`build_pczt`], but the payment goes to `payee` (which carries a
 /// matching `user_address`).
 pub(crate) fn build_pczt_paying(payee: orchard::Address) -> Pczt {
-    build(ExtraOutput::None, payee)
+    build(ExtraOutput::None, payee, MemoBytes::empty())
 }
 
-fn build(extra: ExtraOutput, payee: orchard::Address) -> Pczt {
+fn build(extra: ExtraOutput, payee: orchard::Address, memo: MemoBytes) -> Pczt {
     let fvk = account_fvk();
     let rho = Rho::from_bytes(&[0; 32]).unwrap();
     let rseed = RandomSeed::from_bytes([42; 32], &rho).unwrap();
@@ -185,7 +190,7 @@ fn build(extra: ExtraOutput, payee: orchard::Address) -> Pczt {
             None,
             payee,
             Zatoshis::const_from_u64(PAYMENT_VALUE),
-            MemoBytes::empty(),
+            memo,
         )
         .unwrap();
     let extra_value = match extra {
@@ -393,6 +398,30 @@ pub(crate) fn spoof_payee_value(pczt: Pczt, spoofed: u64) -> Pczt {
     let payee = &spoofed_pczt.ironwood().actions()[action_paying(&spoofed_pczt, spoofed)];
     assert!(payee.output().cmx().is_some(), "cmx must stay committed");
     spoofed_pczt
+}
+
+/// Flips one byte of the payee output's `enc_ciphertext` in the serialized
+/// PCZT, keeping its note and commitments: the payee could not decrypt the
+/// note, and the memo it held is unknown. No PCZT role can set this field.
+pub(crate) fn tamper_payee_ciphertext(pczt: Pczt) -> Pczt {
+    let index = payee_action_index(&pczt);
+    let original = pczt.ironwood().actions()[index]
+        .output()
+        .enc_ciphertext()
+        .clone()
+        .into_encrypted()
+        .expect("an uncompacted PCZT carries the ciphertext");
+    let mut bytes = pczt.serialize().unwrap();
+    let positions = bytes
+        .windows(original.len())
+        .enumerate()
+        .filter(|(_, window)| *window == original.as_slice())
+        .map(|(position, _)| position)
+        .collect::<Vec<_>>();
+    assert_eq!(positions.len(), 1, "the payee ciphertext must be unambiguous");
+    // Inside the memo part of the note plaintext.
+    bytes[positions[0] + 200] ^= 0x01;
+    Pczt::parse(&bytes).unwrap()
 }
 
 /// Rewrites the Ironwood bundle's declared `value_sum` (the fixture's fee,

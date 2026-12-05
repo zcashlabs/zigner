@@ -236,10 +236,11 @@ the vault is online. Release builds do not request internet access. No sample
 amounts, fees, signer fingerprints, or QR payloads from the reference are used.
 The review shows the fee, recomputed from the verified note values and checked
 against each bundle's declared value balance, which the signatures commit to. It
-lists every output that moves funds and hides zero-value outputs, counting them.
+lists every output that moves funds and hides zero-value outputs.
 With change detection on, change and your own addresses are labelled from the
 signer's own keys, and the summary shows only what leaves the account. An
-address you own in another wallet or another account shows as sent. Memos are
-not shown. Without change detection the review is unlabelled and its total may
+address you own in another wallet or another account shows as sent. Each
+output's memo is decrypted from the note ciphertext being signed and shown with
+it; a request whose ciphertext does not hold its committed note is refused. Without change detection the review is unlabelled and its total may
 include change. After restoring recovery words, connect Vizor to check the
 account. The app remains testnet-only.

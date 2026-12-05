@@ -17,7 +17,9 @@ sha2 = "0.10"
 ur = { git = "https://github.com/KeystoneHQ/ur-rs", tag = "0.3.3" }
 ur-registry = { git = "https://github.com/valargroup/keystone-sdk-rust.git", rev = "c2119436f5246be05b1ba877a7e6b63f51c01339", package = "ur-registry", default-features = false, features = ["std"] }
 pczt = { package = "zakura-pczt", version = "=0.1.0-rc9", features = ["orchard", "signer"] }
-orchard = { package = "zakura-orchard", version = "=4.0.0" }
+# `wallet` gives the note-encryption domain for PCZT actions, used to read memos.
+orchard = { package = "zakura-orchard", version = "=4.0.0", features = ["wallet"] }
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=4.0.0", default-features = false, features = ["alloc"] }
 sapling = { package = "zakura-sapling-crypto", version = "=4.0.0", features = ["wallet"] }
 transparent = { package = "zakura-transparent", version = "=4.0.0", features = ["pczt"] }
 zcash_keys = { package = "zakura-keys", version = "=4.0.0", features = ["orchard"] }

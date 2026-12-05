@@ -365,6 +365,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  MemoKind dco_decode_memo_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return MemoKind.values[raw as int];
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
@@ -386,14 +392,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReviewedOutput dco_decode_reviewed_output(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return ReviewedOutput(
       transaction: dco_decode_u_32(arr[0]),
       ironwood: dco_decode_bool(arr[1]),
       valueZat: dco_decode_u_64(arr[2]),
       address: dco_decode_String(arr[3]),
       kind: dco_decode_output_kind(arr[4]),
+      memoKind: dco_decode_memo_kind(arr[5]),
+      memo: dco_decode_String(arr[6]),
     );
   }
 
@@ -565,6 +573,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  MemoKind sse_decode_memo_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return MemoKind.values[inner];
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -601,12 +616,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_valueZat = sse_decode_u_64(deserializer);
     var var_address = sse_decode_String(deserializer);
     var var_kind = sse_decode_output_kind(deserializer);
+    var var_memoKind = sse_decode_memo_kind(deserializer);
+    var var_memo = sse_decode_String(deserializer);
     return ReviewedOutput(
       transaction: var_transaction,
       ironwood: var_ironwood,
       valueZat: var_valueZat,
       address: var_address,
       kind: var_kind,
+      memoKind: var_memoKind,
+      memo: var_memo,
     );
   }
 
@@ -764,6 +783,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_memo_kind(MemoKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -803,6 +828,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.valueZat, serializer);
     sse_encode_String(self.address, serializer);
     sse_encode_output_kind(self.kind, serializer);
+    sse_encode_memo_kind(self.memoKind, serializer);
+    sse_encode_String(self.memo, serializer);
   }
 
   @protected
