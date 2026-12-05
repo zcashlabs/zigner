@@ -15,6 +15,7 @@ mod secure_thread;
 mod selftest;
 #[cfg(test)]
 mod test_fixtures;
+mod view_keys;
 
 // Self-test hooks must never reach an optimized (shipped) library. Gradle also
 // refuses to build any non-self-test variant with these cfgs.

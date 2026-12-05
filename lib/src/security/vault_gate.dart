@@ -1,10 +1,24 @@
 import 'package:flutter/material.dart';
 
+import '../rust/api/vizor.dart' as vizor;
 import '../screens/home_screen.dart';
 import '../screens/provision_screen.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/vault_illustration.dart';
 import 'seed_vault.dart';
+
+/// Wipes the viewing keys held in Rust for the unlocked session. Replaced in
+/// widget tests, which run without the native library.
+@visibleForTesting
+void Function() wipeReviewSession = _wipeReviewSession;
+
+void _wipeReviewSession() {
+  try {
+    vizor.clearReviewSession();
+  } catch (_) {
+    // Only without the native library. Android also wipes on stop.
+  }
+}
 
 class VaultGate extends StatefulWidget {
   const VaultGate({super.key});
@@ -15,6 +29,9 @@ class VaultGate extends StatefulWidget {
 class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
   Future<VaultStatus> _status = const SeedVault().status();
   bool _unlocked = false;
+
+  /// What the last unlock reported: whether this session labels change.
+  bool? _sessionDetection;
   bool _backgroundDuringAuthentication = false;
   bool _needsRetryOnResume = false;
   @override
@@ -63,6 +80,8 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
   }
 
   void _lock() {
+    // First and unconditionally: the keys go even if the UI is already locked.
+    wipeReviewSession();
     if (!mounted || !_unlocked) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
     setState(() => _unlocked = false);
@@ -70,9 +89,11 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
 
   void _refresh({bool provisioned = false}) => setState(() {
     _unlocked = provisioned;
+    _sessionDetection = null;
     _status = const SeedVault().status();
   });
   void _erased() {
+    wipeReviewSession();
     Navigator.of(context).popUntil((r) => r.isFirst);
     _refresh();
   }
@@ -101,11 +122,16 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
       if (status.hasSigner && status.ready) {
         if (!_unlocked) {
           return UnlockScreen(
-            onUnlocked: () => setState(() => _unlocked = true),
+            onUnlocked: (on) => setState(() {
+              _unlocked = true;
+              _sessionDetection = on;
+            }),
           );
         }
         return HomeScreen(
-          vaultStatus: status,
+          vaultStatus: _sessionDetection == null
+              ? status
+              : status.withChangeDetection(_sessionDetection!),
           onLock: _lock,
           onErased: _erased,
         );
@@ -121,7 +147,9 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
 
 class UnlockScreen extends StatefulWidget {
   const UnlockScreen({super.key, required this.onUnlocked});
-  final VoidCallback onUnlocked;
+
+  /// Called with whether change detection is on for this session.
+  final ValueChanged<bool> onUnlocked;
   @override
   State<UnlockScreen> createState() => _UnlockScreenState();
 }
@@ -135,8 +163,8 @@ class _UnlockScreenState extends State<UnlockScreen> {
       _error = null;
     });
     try {
-      await const SeedVault().unlock();
-      if (mounted) widget.onUnlocked();
+      final changeDetection = await const SeedVault().unlock();
+      if (mounted) widget.onUnlocked(changeDetection);
     } catch (e) {
       if (mounted) setState(() => _error = vaultErrorMessage(e));
     } finally {

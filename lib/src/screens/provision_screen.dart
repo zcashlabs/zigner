@@ -26,8 +26,15 @@ enum _SetupStep {
   passphrase,
   found,
   protect,
+
+  /// After saving: the second prompt, which turns on change detection.
+  detect,
   ready,
 }
+
+/// Shown when the change-detection prompt was cancelled during setup.
+const detectionNotOnYet =
+    'Change detection is not on yet. Unlock again to finish setting up your signer.';
 
 class ProvisionScreen extends StatefulWidget {
   const ProvisionScreen({
@@ -103,10 +110,19 @@ class _ProvisionScreenState extends State<ProvisionScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((state == AppLifecycleState.paused ||
-            state == AppLifecycleState.detached) &&
+    final leaving =
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached;
+    if (leaving && _step == _SetupStep.detect && !_busy) {
+      // The signer is saved, but Android drops the pending keys when Zigner
+      // leaves. Finish setup; the first review offers the repair.
+      setState(() => _step = _SetupStep.ready);
+      return;
+    }
+    if (leaving &&
         _step.index > _SetupStep.choose.index &&
-        _step != _SetupStep.ready) {
+        _step != _SetupStep.ready &&
+        _step != _SetupStep.detect) {
       _epoch++;
       // A credential Activity may pause Flutter. Native retains only that operation.
       if (!_busy) _reset();
@@ -253,9 +269,28 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   }
 
   Future<void> _save() => _run(() async {
-    await _vault.save();
+    final pending = await _vault.save();
     _draft = null;
     _clearInputs();
+    if (mounted) _go(pending ? _SetupStep.detect : _SetupStep.ready);
+  }, authenticating: true);
+
+  Future<void> _sealViewKeys() => _run(() async {
+    try {
+      await _vault.sealViewKeys();
+    } on PlatformException catch (e) {
+      // Cancelled: the signer stays saved; the user unlocks again.
+      if (e.code == 'AUTH_CANCELLED') {
+        if (mounted) setState(() => _error = detectionNotOnYet);
+        return;
+      }
+      if (e.message == sealExpired) {
+        // Android already dropped the keys: retrying cannot work.
+        if (mounted) _go(_SetupStep.ready);
+        return;
+      }
+      rethrow;
+    }
     if (mounted) _go(_SetupStep.ready);
   }, authenticating: true);
   void _back() {
@@ -503,6 +538,10 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         'Lock your wallet to this phone.',
         'Android will ask for your fingerprint or PIN to protect this wallet.',
       ),
+      _SetupStep.detect => (
+        'One more unlock.',
+        'Zigner keeps a view-only key so it can tell your change from money you send. It cannot spend. Android asks once more to lock it away.',
+      ),
       _SetupStep.ready => (
         'Your signer\nis ready.',
         'Your keys are protected on this phone. Connect to Vizor when you’re ready to make a testnet payment.',
@@ -513,6 +552,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop &&
             _step != _SetupStep.welcome &&
+            _step != _SetupStep.detect &&
             _step != _SetupStep.ready) {
           _back();
         }
@@ -541,10 +581,12 @@ class _ProvisionScreenState extends State<ProvisionScreen>
               )
             : progress != null
             ? SetupProgress(step: progress, onBack: _back)
-            : _step == _SetupStep.welcome
+            : (_step == _SetupStep.welcome || _step == _SetupStep.detect)
             ? _brand()
             : null,
-        onBack: _step == _SetupStep.safety ? null : _back,
+        onBack: _step == _SetupStep.safety || _step == _SetupStep.detect
+            ? null
+            : _back,
         title: stepLabel == null && !backupGood && !restoring && !introTile
             ? title
             : null,
@@ -954,6 +996,38 @@ class _ProvisionScreenState extends State<ProvisionScreen>
               title: 'Never backed up online',
               detail: 'Keep your paper recovery backup.',
             ),
+            const InfoRow(
+              icon: Icons.call_split_rounded,
+              title: 'Change detection',
+              detail: 'A view-only key, locked the same way, lets Zigner label your change. Setting it up takes one extra unlock.',
+            ),
+          ],
+        ),
+      ),
+    ],
+    _SetupStep.detect => [
+      const Padding(
+        padding: EdgeInsets.all(20),
+        child: Icon(
+          Icons.call_split_rounded,
+          color: SignerColors.mint,
+          size: 72,
+        ),
+      ),
+      const SignerCard(
+        child: Column(
+          children: [
+            InfoRow(
+              icon: Icons.check_circle_outline_rounded,
+              title: 'Your signer is saved',
+              detail:
+                  'This step only adds change detection. Nothing is signed.',
+            ),
+            InfoRow(
+              icon: Icons.visibility_outlined,
+              title: 'View-only',
+              detail: 'The key can recognise payments to this account. It cannot spend, and it never leaves Zigner.',
+            ),
           ],
         ),
       ),
@@ -1058,6 +1132,13 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _primary(
         'Lock with fingerprint or PIN',
         _save,
+        icon: Icons.fingerprint_rounded,
+      ),
+    ],
+    _SetupStep.detect => [
+      _primary(
+        'Unlock to finish',
+        _sealViewKeys,
         icon: Icons.fingerprint_rounded,
       ),
     ],

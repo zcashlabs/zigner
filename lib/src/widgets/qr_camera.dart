@@ -12,7 +12,9 @@ class QrCamera extends StatefulWidget {
 
   final ValueChanged<String> onCode;
 
-  static const permissionChannel = MethodChannel('org.zcash.zigner/camera_permission');
+  static const permissionChannel = MethodChannel(
+    'org.zcash.zigner/camera_permission',
+  );
   static const viewType = 'org.zcash.zigner/qr_camera';
 
   @override
@@ -96,9 +98,11 @@ class _QrCameraState extends State<QrCamera> {
     final arguments = call.arguments;
     switch (call.method) {
       case 'code':
-        if (arguments is String && arguments.isNotEmpty) widget.onCode(arguments);
+        if (arguments is String && arguments.isNotEmpty)
+          widget.onCode(arguments);
       case 'ready':
-        if (arguments is Map) setState(() => _hasTorch = arguments['torch'] == true);
+        if (arguments is Map)
+          setState(() => _hasTorch = arguments['torch'] == true);
       case 'issue':
         setState(() => _issue = arguments is String ? arguments : null);
       case 'stats':
@@ -123,12 +127,13 @@ class _QrCameraState extends State<QrCamera> {
   }
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: AspectRatio(aspectRatio: 1, child: _content(context)),
-  );
+  Widget build(BuildContext context) =>
+      Center(child: AspectRatio(aspectRatio: 1, child: _content(context)));
 
   Widget _content(BuildContext context) => switch (_access) {
-    _Access.checking => ColoredBox(color: Theme.of(context).colorScheme.surface),
+    _Access.checking => ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+    ),
     _Access.granted => Stack(
       fit: StackFit.expand,
       children: [
@@ -138,7 +143,13 @@ class _QrCameraState extends State<QrCamera> {
           creationParamsCodec: const StandardMessageCodec(),
         ),
         if (_issue != null)
-          Positioned.fill(child: _Message(_issue!, background: Theme.of(context).colorScheme.surface.withValues(alpha: 0.85))),
+          Positioned.fill(
+            child: _Message(
+              _issue!,
+              background: Theme.of(context).colorScheme.surface
+                  .withValues(alpha: 0.85),
+            ),
+          ),
         if (_hasTorch && _issue == null)
           Positioned(
             right: 12,
@@ -146,7 +157,11 @@ class _QrCameraState extends State<QrCamera> {
             child: IconButton.filledTonal(
               tooltip: _torchOn ? 'Turn off the light' : 'Turn on the light',
               onPressed: _toggleTorch,
-              icon: Icon(_torchOn ? Icons.flashlight_off_rounded : Icons.flashlight_on_rounded),
+              icon: Icon(
+                _torchOn
+                    ? Icons.flashlight_off_rounded
+                    : Icons.flashlight_on_rounded,
+              ),
             ),
           ),
         if (!kReleaseMode && _stats != null)
@@ -205,7 +220,10 @@ class _Message extends StatelessWidget {
               OutlinedButton(onPressed: onPressed, child: Text(action!)),
             ],
             if (secondaryAction != null)
-              TextButton(onPressed: onSecondaryPressed, child: Text(secondaryAction!)),
+              TextButton(
+                onPressed: onSecondaryPressed,
+                child: Text(secondaryAction!),
+              ),
           ],
         ),
       ),
@@ -236,7 +254,11 @@ class _Diagnostics extends StatelessWidget {
           '${stats['resolution']} · ${number('fps', 0)} fps\n'
           'read $readRate% of frames\n'
           'decode ${number('avgMs', 0)} ms (max ${number('maxMs', 0)})',
-          style: const TextStyle(fontSize: 11, height: 1.3, fontFeatures: [FontFeature.tabularFigures()]),
+          style: const TextStyle(
+            fontSize: 11,
+            height: 1.3,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
         ),
       ),
     );

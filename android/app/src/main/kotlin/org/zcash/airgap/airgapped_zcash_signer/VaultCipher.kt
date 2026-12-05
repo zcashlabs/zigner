@@ -15,22 +15,51 @@ internal object VaultCipher {
     fun decrypt(key: SecretKey, iv: ByteArray, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
         cipher.apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) }
 
+    /** Methods whose prompt authorizes a decryption of the vault file. */
+    val DECRYPTING = setOf("exportAccount", "signBatch", "practiceBackup", "prepareViewKeys")
+
     /**
-     * Unlock gates only the UI, so it never decrypts the vault: the prompt
-     * authorizes an encryption with the same auth-per-use vault key instead.
+     * Methods whose prompt only proves a fresh authorization of the vault key.
+     * Unlock gates only the UI and erase deletes the key, so neither needs the
+     * plaintext: the prompt authorizes an encryption of random bytes instead.
      */
-    fun unlockProof(key: SecretKey, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
+    val PROOF_ONLY = setOf("unlock", "erase")
+
+    /** The cipher a vault prompt authorizes for [method]. Proof-only methods never decrypt. */
+    fun forPrompt(method: String, key: SecretKey, iv: ByteArray, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher = when (method) {
+        in PROOF_ONLY -> authProof(key, cipher)
+        in DECRYPTING -> decrypt(key, iv, cipher)
+        else -> throw IllegalArgumentException("No vault prompt for $method")
+    }
+
+    /** An encryption with the auth-per-use vault key, used only to prove authorization. */
+    fun authProof(key: SecretKey, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
         cipher.apply { init(Cipher.ENCRYPT_MODE, key) }
 
-    /** Uses the authorized unlock proof once on random bytes and discards the result. */
-    fun completeUnlockProof(cipher: Cipher) {
+    /** Uses the authorized proof once on random bytes and discards the result. */
+    fun completeAuthProof(cipher: Cipher) {
         val random = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         completeAuthorized(cipher, random).fill(0)
     }
 
-    /** Call only inside the successful BiometricPrompt CryptoObject callback. */
-    fun completeAuthorized(cipher: Cipher, input: ByteArray): ByteArray {
-        cipher.updateAAD(VaultEnvelope.aad)
+    /**
+     * Opens the viewing-key file with its own key. This is the cipher the
+     * unlock prompt authorizes when change detection is on; it is unable to
+     * open the seed vault, whatever the files contain.
+     */
+    fun openViewKeys(viewKey: SecretKey, iv: ByteArray, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
+        cipher.apply { init(Cipher.DECRYPT_MODE, viewKey, GCMParameterSpec(128, iv)) }
+
+    /** Seals new viewing keys with their own key. */
+    fun sealViewKeys(viewKey: SecretKey, cipher: Cipher = Cipher.getInstance("AES/GCM/NoPadding")): Cipher =
+        cipher.apply { init(Cipher.ENCRYPT_MODE, viewKey) }
+
+    /**
+     * Call only inside the successful BiometricPrompt CryptoObject callback.
+     * [aad] names the file: the seed vault's by default, or [ViewKeyEnvelope.aad].
+     */
+    fun completeAuthorized(cipher: Cipher, input: ByteArray, aad: ByteArray = VaultEnvelope.aad): ByteArray {
+        cipher.updateAAD(aad)
         return cipher.doFinal(input)
     }
 }

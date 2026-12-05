@@ -16,6 +16,7 @@ class VaultCipherTest {
         var authorized = false
         val events = mutableListOf<String>()
         var aad: ByteArray? = null
+        val keys = mutableListOf<Key>()
     }
 
     // Model Android's auth-per-use operation: init is allowed, but AAD and data
@@ -27,7 +28,7 @@ class VaultCipherTest {
         override fun engineGetOutputSize(inputLen: Int) = inputLen
         override fun engineGetIV() = ByteArray(12)
         override fun engineGetParameters(): AlgorithmParameters? = null
-        override fun engineInit(opmode: Int, key: Key, random: SecureRandom?) { trace.events.add("init:$opmode") }
+        override fun engineInit(opmode: Int, key: Key, random: SecureRandom?) { trace.events.add("init:$opmode"); trace.keys.add(key) }
         override fun engineInit(opmode: Int, key: Key, params: AlgorithmParameterSpec?, random: SecureRandom?) = engineInit(opmode, key, random)
         override fun engineInit(opmode: Int, key: Key, params: AlgorithmParameters?, random: SecureRandom?) = engineInit(opmode, key, random)
         override fun engineUpdate(input: ByteArray, inputOffset: Int, inputLen: Int): ByteArray = error("Unexpected data update")
@@ -65,14 +66,69 @@ class VaultCipherTest {
         }
     }
 
-    @Test fun unlockProofOnlyEverInitializesForEncryption() {
+    @Test fun unlockAndEraseOnlyEverInitializeForEncryption() {
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        for (method in listOf("unlock", "erase")) {
+            val trace = Trace()
+            val proof = VaultCipher.forPrompt(method, key, ByteArray(12), AuthPerUseCipher(trace))
+            assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}"), trace.events)
+            trace.authorized = true
+            VaultCipher.completeAuthProof(proof)
+            assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}", "aad", "finish"), trace.events)
+            assertFalse(method, trace.events.contains("init:${Cipher.DECRYPT_MODE}"))
+        }
+    }
+
+    @Test fun onlySeedReadingMethodsDecrypt() {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        assertEquals(setOf("exportAccount", "signBatch", "practiceBackup", "prepareViewKeys"), VaultCipher.DECRYPTING)
+        assertTrue((VaultCipher.DECRYPTING intersect VaultCipher.PROOF_ONLY).isEmpty())
+        for (method in VaultCipher.DECRYPTING) {
+            val trace = Trace()
+            VaultCipher.forPrompt(method, key, ByteArray(12), AuthPerUseCipher(trace))
+            assertEquals(method, listOf("init:${Cipher.DECRYPT_MODE}"), trace.events)
+        }
+        for (method in listOf("save", "lock", "unknown")) {
+            val trace = Trace()
+            assertThrows(IllegalArgumentException::class.java) {
+                VaultCipher.forPrompt(method, key, ByteArray(12), AuthPerUseCipher(trace))
+            }
+            assertTrue(trace.events.isEmpty())
+        }
+    }
+
+    /** With change detection on, the unlock prompt authorizes only the viewing key. */
+    @Test fun unlockOnlyEverInitializesTheViewKey() {
+        val viewKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val trace = Trace()
-        val proof = VaultCipher.unlockProof(key, AuthPerUseCipher(trace))
+        val cipher = VaultCipher.openViewKeys(viewKey, ByteArray(12), AuthPerUseCipher(trace))
+        assertEquals(listOf("init:${Cipher.DECRYPT_MODE}"), trace.events)
+        assertEquals(listOf<Key>(viewKey), trace.keys)
+        trace.authorized = true
+        VaultCipher.completeAuthorized(cipher, byteArrayOf(1), ViewKeyEnvelope.aad)
+        assertArrayEquals(ViewKeyEnvelope.aad, trace.aad)
+        assertFalse(VaultEnvelope.aad.contentEquals(trace.aad))
+    }
+
+    @Test fun sealingDefersAllDataUntilAuthorization() {
+        val viewKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val trace = Trace()
+        val cipher = VaultCipher.sealViewKeys(viewKey, AuthPerUseCipher(trace))
         assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}"), trace.events)
         trace.authorized = true
-        VaultCipher.completeUnlockProof(proof)
+        VaultCipher.completeAuthorized(cipher, byteArrayOf(1), ViewKeyEnvelope.aad)
         assertEquals(listOf("init:${Cipher.ENCRYPT_MODE}", "aad", "finish"), trace.events)
-        assertFalse(trace.events.contains("init:${Cipher.DECRYPT_MODE}"))
+        assertArrayEquals(ViewKeyEnvelope.aad, trace.aad)
+    }
+
+    /** The worst case the second key avoids: even under one key, the AADs keep the files apart. */
+    @Test fun viewKeyCipherCannotOpenVaultCiphertextEvenUnderTheSameKey() {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val sealed = VaultCipher.encrypt(key)
+        val ciphertext = VaultCipher.completeAuthorized(sealed, ByteArray(40) { 3 })
+        val open = VaultCipher.openViewKeys(key, sealed.iv)
+        assertThrows(javax.crypto.AEADBadTagException::class.java) {
+            VaultCipher.completeAuthorized(open, ciphertext, ViewKeyEnvelope.aad)
+        }
     }
 }

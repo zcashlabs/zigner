@@ -40,9 +40,16 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (_) => ReviewScreen(review: review, cbor: cbor),
+          builder: (_) => ReviewScreen(
+            review: review,
+            cbor: cbor,
+            changeDetectionStored: _status.changeDetection,
+            onTurnOn: _turnOnChangeDetection,
+          ),
         ),
       );
+      // Signing may have turned change detection off.
+      await _refreshStatus();
     } catch (e) {
       if (!mounted) return;
       final retry = await Navigator.of(context).push<bool>(
@@ -57,6 +64,21 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Best effort: on failure the chip keeps its last value.
+  Future<void> _refreshStatus() async {
+    try {
+      final status = await const SeedVault().status();
+      if (mounted) setState(() => _status = status);
+    } catch (_) {}
+  }
+
+  Future<void> _turnOnChangeDetection() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const ChangeDetectionScreen()),
+    );
+    await _refreshStatus();
+  }
+
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -68,10 +90,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
-    if (mounted) {
-      final status = await const SeedVault().status();
-      if (mounted) setState(() => _status = status);
-    }
+    if (mounted) await _refreshStatus();
   }
 
   @override

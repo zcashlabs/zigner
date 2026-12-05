@@ -29,16 +29,24 @@ are implemented in Rust and exposed through `flutter_rust_bridge`.
   three native-validated backup questions, and Android authentication to save.
   Debug builds offer a quiz skip for development; release and profile builds
   reject this bypass in the native vault. Skipping leaves backup status unchecked.
-- Unlock the app without releasing seed material to Flutter. Lock the session
-  when it backgrounds; signing and account export still require fresh authentication.
+- Unlock the app without decrypting the recovery material. With change
+  detection on, unlocking opens only a view-only key; otherwise it proves
+  authentication with an encryption. Lock the session when it backgrounds;
+  signing and account export still require fresh authentication.
+- Change detection: label each output as sent to others, to one of this
+  account's own addresses, or change, from the signer's own viewing keys.
+  It is always on: setup asks for one extra unlock to store the view-only key.
+  If that key is ever lost or damaged, a review offers to repair it.
 - Practice a three-word paper-backup check without displaying the stored phrase.
   Imported signers show backup unchecked until this succeeds.
 - Erase a signer only after a backup acknowledgement, typing `erase`, and
-  authenticated vault decryption. Erasure destroys the Keystore key and local ciphertext.
+  Android authentication. Erase proves authentication with an encryption, never
+  decrypts the vault, and destroys both Keystore keys and both encrypted files.
 - Export account 0's testnet UFVK as an animated `zcash-accounts` UR.
 - Import that watch-only account into the compatible Vizor desktop prototype.
 - Scan animated `zcash-sign-batch` requests containing compact PCZTs.
-- Display transaction details for user approval.
+- Display transaction details for user approval: the amount sent, change,
+  your own addresses and the fee.
 - Sign account 0 Orchard and Ironwood spends.
 - Return signatures as an animated `zcash-batch-sig-result` UR.
 - Reject mainnet requests, transparent inputs or outputs, and any Sapling spends or outputs.
@@ -123,16 +131,30 @@ flutter build apk --debug
 The debug APK is written beneath `build/app/outputs/flutter-apk/`.
 Release signing must be configured separately; release builds do not use the debug key.
 
+Before a release, and in CI, check what the release APK ships:
+
+```sh
+tool/verify_release.sh
+```
+
+It confirms that Gradle refuses the vault self-test settings for every build but
+the self-test debug build. It builds the release APK, then checks each ABI's
+`libsigner_core.so`: it must be the release Cargo output, re-stripping it with
+the NDK must reproduce the APK entry byte for byte, and it must contain no
+self-test hooks. Finally it checks that R8 kept `NativeSigner` and its natives
+under their own names.
+
 For a real authenticated vault round-trip on a connected Android phone:
 
 ```sh
-ORG_GRADLE_PROJECT_zignerVaultSelfTest=true flutter test --no-pub integration_test/vault_auth_test.dart -d <device-id>
+tool/vault_selftest.sh test --no-pub integration_test/vault_auth_test.dart -d <device-id>
 ```
 
 This installs **Zigner vault self-test** under the separate `.vault_test` app ID.
 It drives import and protection using a published BIP-39 test vector, then checks
-authenticated decryption against the expected seed. Approve the two Android
-authentication prompts on the phone; the test cannot replace physical authentication.
+authenticated decryption against the expected seed. Approve the five Android
+authentication prompts on the phone (save, change detection, export, signing and
+unlock); the test cannot replace physical authentication.
 Start with a fresh self-test installation and uninstall that test app afterward.
 The test refuses to run against the normal Zigner app and never replaces its vault.
 
@@ -156,8 +178,9 @@ spend-authorization signatures rather than a complete transaction.
 
 ## Security limitations
 
-- The encryption key stays in StrongBox or the TEE; the encrypted recovery
-  material stays in an atomic, versioned file in Android's no-backup directory.
+- The encryption keys stay in StrongBox or the TEE; the encrypted recovery
+  material and the encrypted viewing keys stay in two atomic, versioned files in
+  Android's no-backup directory, each under its own key.
   GCM authenticates the ciphertext and vault version. Cloud backup and device
   transfer are excluded. Screen capture and non-system overlays are blocked.
 - Android's system biometric/credential prompt is bound to the actual cipher
@@ -171,6 +194,13 @@ spend-authorization signatures rather than a complete transaction.
 - Existing prototype storage is upgraded explicitly. Its old copy is retained
   until the new vault is saved and successfully unlocked with authentication.
   Upgrades do not replace an existing native vault or silently create a new seed.
+- Zigner stores account 0's two Orchard incoming viewing keys in a second
+  encrypted file, under a second authenticated hardware-backed key. Unlocking
+  the app decrypts only that file. The keys stay in native memory while the
+  session is unlocked and are wiped when it locks. They can reveal this
+  account's incoming and change notes. They cannot spend. Labels shown at
+  review are recomputed from the recovery seed at signing; Zigner refuses to
+  sign if they differ.
 - Zcash signing and seed derivation still occur in application memory. Android
   secure elements do not expose the Zcash signing primitives. Native, Dart, and
   Rust byte buffers are cleared where owned; managed strings, channel/FFI copies,
@@ -202,7 +232,14 @@ Lora, Geist, and Geist Mono are bundled for offline use along with their OFL
 licenses. Appearance defaults to System and can be changed in Settings.
 
 Zigner reads Android’s Wi-Fi, mobile data and airplane mode state to show when
-the vault is online. Release builds do not request internet access. Review
-shows verified outputs. Their total can include change and excludes the
-network fee. After restoring recovery words, connect Vizor to check the
+the vault is online. Release builds do not request internet access. No sample
+amounts, fees, signer fingerprints, or QR payloads from the reference are used.
+The review shows the fee, recomputed from the verified note values and checked
+against each bundle's declared value balance, which the signatures commit to. It
+lists every output that moves funds and hides zero-value outputs, counting them.
+With change detection on, change and your own addresses are labelled from the
+signer's own keys, and the summary shows only what leaves the account. An
+address you own in another wallet or another account shows as sent. Memos are
+not shown. Without change detection the review is unlabelled and its total may
+include change. After restoring recovery words, connect Vizor to check the
 account. The app remains testnet-only.

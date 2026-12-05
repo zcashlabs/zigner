@@ -17,34 +17,46 @@ use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use jni::objects::{JByteArray, JClass, JObject};
-use jni::sys::{jbyte, jint, jobjectArray, jsize, JNI_ERR, JNI_VERSION_1_6};
+use jni::sys::{jbyte, jbyteArray, jint, jobjectArray, jsize, JNI_ERR, JNI_VERSION_1_6};
 use jni::{JNIEnv, JavaVM, NativeMethod};
 use zeroize::Zeroizing;
 
 use crate::api::vizor::{
-    export_account_from_payload, sign_batch_from_payload, MAX_BATCH_CBOR_BYTES,
+    derive_view_keys_from_payload, export_account_from_payload, sign_batch_from_payload,
+    MAX_BATCH_CBOR_BYTES,
 };
 use crate::bip39_seed::MAX_PAYLOAD_BYTES;
 use crate::error_code::ErrorCode;
 use crate::runtime_init;
+use crate::view_keys::{self, VIEW_KEYS_BYTES};
 
 /// The native interface version Kotlin requires (`BuildConfig.EXPECTED_NATIVE_ABI`).
-const ABI_VERSION: jint = 1;
+const ABI_VERSION: jint = 2;
 /// Set in libraries built with self-test hooks; never accepted by ordinary builds.
 const SELFTEST_FLAG: jint = 0x100;
 
 const NATIVE_SIGNER_CLASS: &str = "org/zcash/airgap/airgapped_zcash_signer/NativeSigner";
 const SIGN_BATCH_SIGNATURE: &str = if cfg!(zigner_selftest_bad_registration) {
     // Deliberately wrong: exercises the fail-closed readiness probe.
-    "([B[BI)[Ljava/lang/String;"
-} else {
     "([B[B[BI)[Ljava/lang/String;"
+} else {
+    "([B[B[B[BI)[Ljava/lang/String;"
 };
 
 type AbiVersionFn = extern "system" fn(JNIEnv, JClass) -> jint;
 type ExportFn = extern "system" fn(JNIEnv, JClass, JByteArray, jint) -> jobjectArray;
-type SignFn =
-    extern "system" fn(JNIEnv, JClass, JByteArray, JByteArray, JByteArray, jint) -> jobjectArray;
+type SignFn = extern "system" fn(
+    JNIEnv,
+    JClass,
+    JByteArray,
+    JByteArray,
+    JByteArray,
+    JByteArray,
+    jint,
+) -> jobjectArray;
+type DeriveViewKeysFn = extern "system" fn(JNIEnv, JClass, JByteArray, jint) -> jbyteArray;
+type LoadViewKeysFn = extern "system" fn(JNIEnv, JClass, JByteArray);
+type ClearViewKeysFn = extern "system" fn(JNIEnv, JClass);
 
 #[no_mangle]
 pub extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _: *mut c_void) -> jint {
@@ -88,6 +100,21 @@ fn register(env: &mut JNIEnv) -> jni::errors::Result<()> {
                 sig: SIGN_BATCH_SIGNATURE.into(),
                 fn_ptr: (sign_batch as SignFn) as *mut c_void,
             },
+            NativeMethod {
+                name: "deriveViewKeys".into(),
+                sig: "([BI)[B".into(),
+                fn_ptr: (derive_view_keys as DeriveViewKeysFn) as *mut c_void,
+            },
+            NativeMethod {
+                name: "loadViewKeys".into(),
+                sig: "([B)V".into(),
+                fn_ptr: (load_view_keys as LoadViewKeysFn) as *mut c_void,
+            },
+            NativeMethod {
+                name: "clearViewKeys".into(),
+                sig: "()V".into(),
+                fn_ptr: (clear_view_keys as ClearViewKeysFn) as *mut c_void,
+            },
         ],
     )?;
     #[cfg(zigner_selftest)]
@@ -106,7 +133,7 @@ extern "system" fn export_account(
     payload: JByteArray,
     account: jint,
 ) -> jobjectArray {
-    guard(&mut env, |env| {
+    guard(&mut env, std::ptr::null_mut(), |env| {
         let account = u32::try_from(account).map_err(|_| Failure::Code(ErrorCode::Account))?;
         let payload = take_payload(env, &payload)?;
         let parts = export_account_from_payload(payload, account).map_err(Failure::Code)?;
@@ -120,23 +147,65 @@ extern "system" fn sign_batch(
     payload: JByteArray,
     cbor: JByteArray,
     digest: JByteArray,
+    review_digest: JByteArray,
     account: jint,
 ) -> jobjectArray {
-    guard(&mut env, |env| {
+    guard(&mut env, std::ptr::null_mut(), |env| {
         let account = u32::try_from(account).map_err(|_| Failure::Code(ErrorCode::Account))?;
         let cbor = read_bounded(env, &cbor, 1, MAX_BATCH_CBOR_BYTES, ErrorCode::Policy)?;
         let digest: [u8; 32] = read_bounded(env, &digest, 32, 32, ErrorCode::Digest)?
             .try_into()
             .map_err(|_| Failure::Code(ErrorCode::Digest))?;
+        let review_digest: [u8; 32] = read_bounded(env, &review_digest, 32, 32, ErrorCode::Review)?
+            .try_into()
+            .map_err(|_| Failure::Code(ErrorCode::Review))?;
         let payload = take_payload(env, &payload)?;
-        let signed =
-            sign_batch_from_payload(cbor, digest, payload, account).map_err(Failure::Code)?;
+        let signed = sign_batch_from_payload(cbor, digest, review_digest, payload, account)
+            .map_err(Failure::Code)?;
         let mut items = Vec::with_capacity(signed.ur_parts.len() + 2);
         items.push(signed.request_id_hex);
         items.push(signed.signature_count.to_string());
         items.extend(signed.ur_parts);
         string_array(env, &items)
     })
+}
+
+/// Derives account 0's viewing keys from the vault payload (at setup and
+/// repair). Returns the encoded keys; the Rust copy is wiped on drop.
+extern "system" fn derive_view_keys(
+    mut env: JNIEnv,
+    _: JClass,
+    payload: JByteArray,
+    account: jint,
+) -> jbyteArray {
+    guard(&mut env, std::ptr::null_mut(), |env| {
+        let account = u32::try_from(account).map_err(|_| Failure::Code(ErrorCode::Account))?;
+        let payload = take_payload(env, &payload)?;
+        let keys = derive_view_keys_from_payload(payload, account).map_err(Failure::Code)?;
+        env.byte_array_from_slice(&keys)
+            .map(|array| array.into_raw())
+            .map_err(|_| jni_failure(env))
+    })
+}
+
+/// Loads decrypted viewing keys into the unlocked session, then zeroes the
+/// Java array. A malformed blob fails with `E_VIEWKEYS` and changes nothing.
+extern "system" fn load_view_keys(mut env: JNIEnv, _: JClass, blob: JByteArray) {
+    guard(&mut env, (), |env| {
+        let blob = take_secret(
+            env,
+            &blob,
+            VIEW_KEYS_BYTES,
+            VIEW_KEYS_BYTES,
+            ErrorCode::ViewKeys,
+        )?;
+        view_keys::load(&blob).map_err(Failure::Code)
+    })
+}
+
+extern "system" fn clear_view_keys(_: JNIEnv, _: JClass) {
+    // Never throws: clearing must always be possible.
+    let _ = catch_unwind(view_keys::clear);
 }
 
 enum Failure {
@@ -154,12 +223,15 @@ fn jni_failure(env: &JNIEnv) -> Failure {
     }
 }
 
-fn guard<'local>(
+/// Runs a native's body; on failure, throws its code (unless a Java exception
+/// is already pending) and returns `failed`.
+fn guard<'local, T>(
     env: &mut JNIEnv<'local>,
-    body: impl FnOnce(&mut JNIEnv<'local>) -> Result<jobjectArray, Failure>,
-) -> jobjectArray {
+    failed: T,
+    body: impl FnOnce(&mut JNIEnv<'local>) -> Result<T, Failure>,
+) -> T {
     let failure = match catch_unwind(AssertUnwindSafe(|| body(env))) {
-        Ok(Ok(array)) => return array,
+        Ok(Ok(value)) => return value,
         Ok(Err(failure)) => failure,
         Err(_) => Failure::Code(ErrorCode::Internal),
     };
@@ -168,7 +240,7 @@ fn guard<'local>(
             let _ = env.throw_new("java/lang/IllegalStateException", code.as_str());
         }
     }
-    std::ptr::null_mut()
+    failed
 }
 
 /// Copies a non-secret byte array whose length must be within `min..=max`.
@@ -195,14 +267,31 @@ fn read_bounded(
 
 /// Copies the vault payload into a wiped buffer, then zeroes the Java array.
 fn take_payload(env: &JNIEnv, array: &JByteArray) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    take_secret(env, array, 1, MAX_PAYLOAD_BYTES, ErrorCode::Payload)
+}
+
+/// Copies a secret byte array, whose length must be within `min..=max`, into
+/// a wiped buffer, then zeroes the Java array.
+fn take_secret(
+    env: &JNIEnv,
+    array: &JByteArray,
+    min: usize,
+    max: usize,
+    invalid: ErrorCode,
+) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    const MAX_SECRET_BYTES: usize = if MAX_PAYLOAD_BYTES > VIEW_KEYS_BYTES {
+        MAX_PAYLOAD_BYTES
+    } else {
+        VIEW_KEYS_BYTES
+    };
     if array.is_null() {
-        return Err(Failure::Code(ErrorCode::Payload));
+        return Err(Failure::Code(invalid));
     }
     let length = env.get_array_length(array).map_err(|_| jni_failure(env))?;
     let length = usize::try_from(length)
         .ok()
-        .filter(|length| (1..=MAX_PAYLOAD_BYTES).contains(length))
-        .ok_or(Failure::Code(ErrorCode::Payload))?;
+        .filter(|length| (min..=max.min(MAX_SECRET_BYTES)).contains(length))
+        .ok_or(Failure::Code(invalid))?;
     let mut payload = Zeroizing::new(vec![0u8; length]);
     {
         // SAFETY: `jbyte` is `i8`, which has the same size and alignment as `u8`.
@@ -211,7 +300,7 @@ fn take_payload(env: &JNIEnv, array: &JByteArray) -> Result<Zeroizing<Vec<u8>>, 
         env.get_byte_array_region(array, 0, region)
             .map_err(|_| jni_failure(env))?;
     }
-    let zeros = [0 as jbyte; MAX_PAYLOAD_BYTES];
+    let zeros = [0 as jbyte; MAX_SECRET_BYTES];
     env.set_byte_array_region(array, 0, &zeros[..length])
         .map_err(|_| jni_failure(env))?;
     Ok(payload)

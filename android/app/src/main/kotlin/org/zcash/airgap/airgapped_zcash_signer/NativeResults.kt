@@ -25,6 +25,10 @@ internal object NativeResults {
         return mapOf("requestIdHex" to id, "signatureCount" to signatures, "urParts" to urParts(items.drop(2)))
     }
 
+    /** Viewing keys: exactly [ViewKeyEnvelope.KEYS_BYTES] bytes. */
+    fun viewKeys(raw: ByteArray?): ByteArray =
+        raw?.takeIf { it.size == ViewKeyEnvelope.KEYS_BYTES } ?: run { raw?.fill(0); invalid() }
+
     private fun urParts(parts: List<String?>): List<String> {
         if (parts.isEmpty() || parts.size > MAX_UR_PARTS) invalid()
         return parts.map { part -> part?.takeIf { urPart.matches(it) } ?: invalid() }

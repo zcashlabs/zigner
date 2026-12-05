@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1076229649;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1120348634;
 
 // Section: executor
 
@@ -47,6 +47,37 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__vizor__clear_review_session_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "clear_review_session",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::vizor::clear_review_session();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__simple__create_demo_signature_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -251,18 +282,34 @@ impl SseDecode for crate::api::vizor::BatchReview {
         let mut var_orchardSpendCount = <u32>::sse_decode(deserializer);
         let mut var_ironwoodSpendCount = <u32>::sse_decode(deserializer);
         let mut var_visibleOutputTotalZat = <u64>::sse_decode(deserializer);
-        let mut var_outputs = <Vec<String>>::sse_decode(deserializer);
+        let mut var_feeZat = <u64>::sse_decode(deserializer);
+        let mut var_outputs = <Vec<crate::api::vizor::ReviewedOutput>>::sse_decode(deserializer);
+        let mut var_hiddenZeroValueOutputs = <u32>::sse_decode(deserializer);
+        let mut var_labelled = <bool>::sse_decode(deserializer);
+        let mut var_sentTotalZat = <u64>::sse_decode(deserializer);
+        let mut var_ownAddressTotalZat = <u64>::sse_decode(deserializer);
+        let mut var_changeTotalZat = <u64>::sse_decode(deserializer);
         let mut var_requestDigest = <String>::sse_decode(deserializer);
+        let mut var_reviewDigest = <String>::sse_decode(deserializer);
         let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
+        let mut var_highFee = <bool>::sse_decode(deserializer);
         return crate::api::vizor::BatchReview {
             request_id_hex: var_requestIdHex,
             transaction_count: var_transactionCount,
             orchard_spend_count: var_orchardSpendCount,
             ironwood_spend_count: var_ironwoodSpendCount,
             visible_output_total_zat: var_visibleOutputTotalZat,
+            fee_zat: var_feeZat,
             outputs: var_outputs,
+            hidden_zero_value_outputs: var_hiddenZeroValueOutputs,
+            labelled: var_labelled,
+            sent_total_zat: var_sentTotalZat,
+            own_address_total_zat: var_ownAddressTotalZat,
+            change_total_zat: var_changeTotalZat,
             request_digest: var_requestDigest,
+            review_digest: var_reviewDigest,
             warnings: var_warnings,
+            high_fee: var_highFee,
         };
     }
 }
@@ -285,6 +332,13 @@ impl SseDecode for crate::api::simple::DemoSignature {
             signature_payload: var_signaturePayload,
             warning: var_warning,
         };
+    }
+}
+
+impl SseDecode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
     }
 }
 
@@ -312,6 +366,20 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::api::vizor::ReviewedOutput> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::vizor::ReviewedOutput>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -331,6 +399,38 @@ impl SseDecode for Option<Vec<u8>> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for crate::api::vizor::OutputKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::vizor::OutputKind::SentToOthers,
+            1 => crate::api::vizor::OutputKind::OwnAddress,
+            2 => crate::api::vizor::OutputKind::Change,
+            3 => crate::api::vizor::OutputKind::Unlabelled,
+            _ => unreachable!("Invalid variant for OutputKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::vizor::ReviewedOutput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_transaction = <u32>::sse_decode(deserializer);
+        let mut var_ironwood = <bool>::sse_decode(deserializer);
+        let mut var_valueZat = <u64>::sse_decode(deserializer);
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_kind = <crate::api::vizor::OutputKind>::sse_decode(deserializer);
+        return crate::api::vizor::ReviewedOutput {
+            transaction: var_transaction,
+            ironwood: var_ironwood,
+            value_zat: var_valueZat,
+            address: var_address,
+            kind: var_kind,
+        };
     }
 }
 
@@ -400,13 +500,6 @@ impl SseDecode for crate::api::vizor::UrScanProgress {
     }
 }
 
-impl SseDecode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
-    }
-}
-
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -416,7 +509,7 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -429,11 +522,12 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__simple__create_demo_signature_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__simple__inspect_demo_request_impl(ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__vizor__inspect_vizor_batch_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__vizor__receive_vizor_ur_part_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__vizor__reset_vizor_scan_impl(ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__vizor__clear_review_session_impl(ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__simple__create_demo_signature_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__simple__inspect_demo_request_impl(ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__vizor__inspect_vizor_batch_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__vizor__receive_vizor_ur_part_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__vizor__reset_vizor_scan_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -449,9 +543,17 @@ impl flutter_rust_bridge::IntoDart for crate::api::vizor::BatchReview {
             self.orchard_spend_count.into_into_dart().into_dart(),
             self.ironwood_spend_count.into_into_dart().into_dart(),
             self.visible_output_total_zat.into_into_dart().into_dart(),
+            self.fee_zat.into_into_dart().into_dart(),
             self.outputs.into_into_dart().into_dart(),
+            self.hidden_zero_value_outputs.into_into_dart().into_dart(),
+            self.labelled.into_into_dart().into_dart(),
+            self.sent_total_zat.into_into_dart().into_dart(),
+            self.own_address_total_zat.into_into_dart().into_dart(),
+            self.change_total_zat.into_into_dart().into_dart(),
             self.request_digest.into_into_dart().into_dart(),
+            self.review_digest.into_into_dart().into_dart(),
             self.warnings.into_into_dart().into_dart(),
+            self.high_fee.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -486,6 +588,50 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::simple::DemoSignature>
     for crate::api::simple::DemoSignature
 {
     fn into_into_dart(self) -> crate::api::simple::DemoSignature {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::vizor::OutputKind {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::SentToOthers => 0.into_dart(),
+            Self::OwnAddress => 1.into_dart(),
+            Self::Change => 2.into_dart(),
+            Self::Unlabelled => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::vizor::OutputKind {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::vizor::OutputKind>
+    for crate::api::vizor::OutputKind
+{
+    fn into_into_dart(self) -> crate::api::vizor::OutputKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::vizor::ReviewedOutput {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.transaction.into_into_dart().into_dart(),
+            self.ironwood.into_into_dart().into_dart(),
+            self.value_zat.into_into_dart().into_dart(),
+            self.address.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::vizor::ReviewedOutput
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::vizor::ReviewedOutput>
+    for crate::api::vizor::ReviewedOutput
+{
+    fn into_into_dart(self) -> crate::api::vizor::ReviewedOutput {
         self
     }
 }
@@ -555,9 +701,17 @@ impl SseEncode for crate::api::vizor::BatchReview {
         <u32>::sse_encode(self.orchard_spend_count, serializer);
         <u32>::sse_encode(self.ironwood_spend_count, serializer);
         <u64>::sse_encode(self.visible_output_total_zat, serializer);
-        <Vec<String>>::sse_encode(self.outputs, serializer);
+        <u64>::sse_encode(self.fee_zat, serializer);
+        <Vec<crate::api::vizor::ReviewedOutput>>::sse_encode(self.outputs, serializer);
+        <u32>::sse_encode(self.hidden_zero_value_outputs, serializer);
+        <bool>::sse_encode(self.labelled, serializer);
+        <u64>::sse_encode(self.sent_total_zat, serializer);
+        <u64>::sse_encode(self.own_address_total_zat, serializer);
+        <u64>::sse_encode(self.change_total_zat, serializer);
         <String>::sse_encode(self.request_digest, serializer);
+        <String>::sse_encode(self.review_digest, serializer);
         <Vec<String>>::sse_encode(self.warnings, serializer);
+        <bool>::sse_encode(self.high_fee, serializer);
     }
 }
 
@@ -574,6 +728,13 @@ impl SseEncode for crate::api::simple::DemoSignature {
         <String>::sse_encode(self.request_digest, serializer);
         <String>::sse_encode(self.signature_payload, serializer);
         <String>::sse_encode(self.warning, serializer);
+    }
+}
+
+impl SseEncode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
     }
 }
 
@@ -597,6 +758,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::api::vizor::ReviewedOutput> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::vizor::ReviewedOutput>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -614,6 +785,35 @@ impl SseEncode for Option<Vec<u8>> {
         if let Some(value) = self {
             <Vec<u8>>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::vizor::OutputKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::vizor::OutputKind::SentToOthers => 0,
+                crate::api::vizor::OutputKind::OwnAddress => 1,
+                crate::api::vizor::OutputKind::Change => 2,
+                crate::api::vizor::OutputKind::Unlabelled => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::vizor::ReviewedOutput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.transaction, serializer);
+        <bool>::sse_encode(self.ironwood, serializer);
+        <u64>::sse_encode(self.value_zat, serializer);
+        <String>::sse_encode(self.address, serializer);
+        <crate::api::vizor::OutputKind>::sse_encode(self.kind, serializer);
     }
 }
 
@@ -664,13 +864,6 @@ impl SseEncode for crate::api::vizor::UrScanProgress {
         <bool>::sse_encode(self.complete, serializer);
         <u32>::sse_encode(self.progress, serializer);
         <Option<Vec<u8>>>::sse_encode(self.cbor, serializer);
-    }
-}
-
-impl SseEncode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
     }
 }
 

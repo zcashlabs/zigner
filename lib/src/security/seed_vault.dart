@@ -12,6 +12,7 @@ class VaultStatus {
     this.version,
     this.introSeen = false,
     this.screenLock,
+    this.changeDetection = false,
   });
   final bool hasSigner;
   final bool ready;
@@ -20,6 +21,23 @@ class VaultStatus {
   final bool introSeen;
   final bool? screenLock;
   final bool backupChecked, internetPermission;
+
+  /// Whether the encrypted viewing-key file is stored, so unlocking loads the
+  /// keys that label change. The keys themselves never reach Dart.
+  final bool changeDetection;
+
+  VaultStatus withChangeDetection(bool on) => VaultStatus(
+    hasSigner: hasSigner,
+    ready: ready,
+    protection: protection,
+    error: error,
+    backupChecked: backupChecked,
+    internetPermission: internetPermission,
+    version: version,
+    introSeen: introSeen,
+    screenLock: screenLock,
+    changeDetection: on,
+  );
   String get protectionLabel => switch (protection) {
     'strongbox' => 'StrongBox secure element',
     'tee' => 'Hardware-backed Android Keystore',
@@ -222,6 +240,7 @@ class SeedVault {
       version: data['version'] as String?,
       introSeen: data['introSeen'] == true,
       screenLock: data['screenLock'] as bool?,
+      changeDetection: data['changeDetection'] == true,
     );
   }
 
@@ -243,10 +262,31 @@ class SeedVault {
       });
   Future<void> confirmBackup(List<String> answers) =>
       _invoke<void>('confirmBackup', {'answers': answers});
-  Future<void> save() =>
-      _authenticate((opId) => _invoke<void>('save', {'opId': opId}));
-  Future<void> unlock() =>
-      _authenticate((opId) => _invoke<void>('unlock', {'opId': opId}));
+
+  /// Saves the signer. Returns whether change detection can be turned on now
+  /// with [sealViewKeys]; false if this phone cannot hold its key.
+  Future<bool> save() => _authenticate((opId) async {
+    final data = await _map('save', {'opId': opId});
+    return data?['changeDetection'] == 'pending';
+  });
+
+  /// Unlocks the session. Returns whether change detection is on: Android
+  /// then decrypted only the viewing-key file, never the seed.
+  Future<bool> unlock() => _authenticate((opId) async {
+    final data = await _map('unlock', {'opId': opId});
+    return data?['changeDetection'] == true;
+  });
+
+  /// Seals the viewing keys derived by [save] or [prepareViewKeys] under
+  /// their own hardware key (one prompt), and labels reviews from now on.
+  Future<void> sealViewKeys() =>
+      _authenticate((opId) => _invoke<void>('sealViewKeys', {'opId': opId}));
+
+  /// Repair, first step: decrypts the signer (one prompt) to derive the
+  /// viewing keys again. Finish with [sealViewKeys].
+  Future<void> prepareViewKeys() => _authenticate(
+    (opId) => _invoke<Object?>('prepareViewKeys', {'opId': opId}),
+  );
   Future<void> erase(String confirmation) => _authenticate(
     (opId) =>
         _invoke<void>('erase', {'confirmation': confirmation, 'opId': opId}),
@@ -300,20 +340,36 @@ class SeedVault {
 
   /// Signs exactly the reviewed request: [requestDigest] is the review's
   /// digest, and Rust refuses to sign bytes with a different digest.
-  Future<SignedBatchResult> signBatch(Uint8List cbor, String requestDigest) =>
-      _authenticate((opId) async {
-        final data = await _map('signBatch', {
-          'cbor': cbor,
-          'requestDigest': requestDigest,
-          'opId': opId,
-        });
-        return SignedBatchResult(
-          requestIdHex: data!['requestIdHex'] as String,
-          signatureCount: data['signatureCount'] as int,
-          urParts: List<String>.from(data['urParts'] as List),
-        );
-      });
+  /// [reviewDigest] commits to the labels shown; Rust refuses to sign unless
+  /// the seed's own keys give the same labels.
+  Future<SignedBatchResult> signBatch(
+    Uint8List cbor,
+    String requestDigest,
+    String reviewDigest,
+  ) => _authenticate((opId) async {
+    final data = await _map('signBatch', {
+      'cbor': cbor,
+      'requestDigest': requestDigest,
+      'reviewDigest': reviewDigest,
+      'opId': opId,
+    });
+    return SignedBatchResult(
+      requestIdHex: data!['requestIdHex'] as String,
+      signatureCount: data['signatureCount'] as int,
+      urParts: List<String>.from(data['urParts'] as List),
+    );
+  });
 }
+
+/// The message Android sends when the labels shown at review were not this
+/// signer's (`E_REVIEW`). The review was wrong, so the screen must not return to it.
+const reviewLabelsRefused =
+    'Your signer could not confirm the change labels you reviewed. Nothing was signed. '
+    'Change detection has been turned off until you turn it on again from a review.';
+
+/// Android's reply when a change-detection seal finds no pending keys.
+const sealExpired =
+    'This step expired. You can turn on change detection later from a review.';
 
 String vaultErrorMessage(Object error) => switch (error) {
   VaultInterrupted(:final message) => message,

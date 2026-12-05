@@ -45,7 +45,7 @@ class SignatureScreen extends StatelessWidget {
                 Eyebrow(
                   approvedTotal == null
                       ? '${signature.signatureCount} signatures ready'
-                      : '${formatZec(approvedTotal!)} in approved outputs',
+                      : '${formatZec(approvedTotal!)} approved',
                 ),
                 Text(
                   'Now show this to Vizor.',

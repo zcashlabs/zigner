@@ -25,8 +25,22 @@ if (vaultSelfTest && buildsOtherThanDebug) {
 if (vaultSelfTest && requestedTasks.isNotEmpty() && !selfTestRustFlags) {
     throw GradleException("The vault self-test build requires its Rust cfg. Build it with tool/vault_selftest.sh.")
 }
+// Requested task names do not name every variant: `assemble`, `build` or `bundle`
+// schedule release and profile too. With either self-test switch set, refuse any
+// scheduled task of a non-debug variant, in any project (including the Rust build).
+if (selfTestRustFlags || vaultSelfTest) {
+    val nonDebugVariantTask = Regex("(?<!Art|Baseline)(Release|Profile)([A-Z]|$)")
+    gradle.taskGraph.whenReady {
+        val offending = allTasks.map { it.path }.filter { nonDebugVariantTask.containsMatchIn(it.substringAfterLast(':')) }
+        if (offending.isNotEmpty()) {
+            throw GradleException(
+                "Vault self-test settings apply only to the debug build, but this build " +
+                    "schedules ${offending.take(3).joinToString()}. Build with tool/vault_selftest.sh.")
+        }
+    }
+}
 // The native interface version Kotlin accepts (rust/src/native_signer.rs).
-val nativeAbi = 1
+val nativeAbi = 2
 val nativeSelfTestFlag = 0x100
 
 android {
