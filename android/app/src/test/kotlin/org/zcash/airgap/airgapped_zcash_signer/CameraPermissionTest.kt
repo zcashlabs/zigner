@@ -11,37 +11,54 @@ class CameraPermissionTest {
     private fun classify(granted: Boolean?, before: Boolean, after: Boolean, millis: Long = human) =
         CameraPermission.classify(granted, before, after, millis)
 
-    @Test fun grantedIsGranted() {
+    @Test
+    fun grantedIsGranted() {
         assertEquals(Answer.GRANTED, classify(true, before = false, after = false))
         assertEquals(Answer.GRANTED, classify(true, before = true, after = false, millis = instant))
     }
 
-    @Test fun aCancelledPromptCanBeShownAgain() {
+    @Test
+    fun aCancelledPromptCanBeShownAgain() {
         assertEquals(Answer.DENIED, classify(null, before = false, after = false, millis = instant))
     }
 
-    @Test fun aFirstExplicitDenialCanBeAskedAgain() {
+    @Test
+    fun aFirstExplicitDenialCanBeAskedAgain() {
         assertEquals(Answer.DENIED, classify(false, before = false, after = true))
         assertEquals(Answer.DENIED, classify(false, before = true, after = true))
     }
 
-    @Test fun aSecondExplicitDenialIsBlocked() {
+    @Test
+    fun aSecondExplicitDenialIsBlocked() {
         assertEquals(Answer.BLOCKED, classify(false, before = true, after = false))
     }
 
-    @Test fun aDismissedPromptIsNotBlocked() {
+    @Test
+    fun aDismissedPromptIsNotBlocked() {
         // Tapping outside the prompt: denied, and the rationale flag stays false.
         assertEquals(Answer.DENIED, classify(false, before = false, after = false))
-        assertEquals(Answer.DENIED, classify(false, before = false, after = false,
-            millis = CameraPermission.NO_PROMPT_MILLIS))
+        assertEquals(
+            Answer.DENIED,
+            classify(
+                false,
+                before = false,
+                after = false,
+                millis = CameraPermission.NO_PROMPT_MILLIS,
+            ),
+        )
     }
 
-    @Test fun aRequestAnsweredWithoutAPromptIsBlocked() {
+    @Test
+    fun aRequestAnsweredWithoutAPromptIsBlocked() {
         // Blocked earlier, even in an earlier session: Android answers at once.
-        assertEquals(Answer.BLOCKED, classify(false, before = false, after = false, millis = instant))
+        assertEquals(
+            Answer.BLOCKED,
+            classify(false, before = false, after = false, millis = instant),
+        )
     }
 
-    @Test fun statusesMatchTheDartSide() {
+    @Test
+    fun statusesMatchTheDartSide() {
         assertEquals(listOf("granted", "denied", "blocked"), Answer.entries.map { it.status })
     }
 }

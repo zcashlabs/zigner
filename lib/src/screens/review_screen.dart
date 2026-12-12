@@ -1,10 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../util/zec_format.dart';
 import 'home_screen.dart' show RequestRejectedScreen;
@@ -38,6 +39,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
   bool _signing = false;
   String? _error;
 
+  @override
+  void didUpdateWidget(covariant ReviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.review.reviewDigest != widget.review.reviewDigest ||
+        oldWidget.review.requestDigest != widget.review.requestDigest) {
+      _confirmed = false;
+      _error = null;
+    }
+  }
+
   Future<void> _sign() async {
     if (_signing) return;
     setState(() {
@@ -51,10 +62,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
         review.requestDigest,
         review.reviewDigest,
       );
-      if (!mounted) return;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       Navigator.pushReplacement<void, void>(
         context,
-        MaterialPageRoute(
+        VaultRoute(
           builder: (_) => SignatureScreen(
             signature: signature,
             approvedTotal: review.labelled && review.sentTotalZat > BigInt.zero
@@ -64,17 +75,13 @@ class _ReviewScreenState extends State<ReviewScreen> {
         ),
       );
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final message = vaultErrorMessage(e);
       if (message == reviewLabelsRefused) {
         // The labels on the review were wrong: never return to it.
         final navigator = Navigator.of(context)..popUntil((r) => r.isFirst);
         unawaited(
-          navigator.push<void>(
-            MaterialPageRoute(
-              builder: (_) => RequestRejectedScreen(reason: message),
-            ),
-          ),
+          navigator.push<void>(VaultRoute(builder: (_) => RequestRejectedScreen(reason: message))),
         );
         return;
       }
@@ -93,17 +100,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
     // own addresses are in the full details. Unlabelled: every output.
     final listed = [
       for (final (i, output) in review.outputs.indexed)
-        if (!review.labelled || output.kind == OutputKind.sentToOthers)
-          (labels[i], output),
+        if (!review.labelled || output.kind == OutputKind.sentToOthers) (labels[i], output),
     ];
     // Outputs that stay in the account are shown here only for their memo:
     // every memo in the request is read before signing.
     final ownMemos = [
       if (review.labelled)
         for (final output in review.outputs)
-          if (output.kind != OutputKind.sentToOthers &&
-              output.memoKind != MemoKind.none)
-            output,
+          if (output.kind != OutputKind.sentToOthers && output.memoKind != MemoKind.none) output,
     ];
     final body = summaryBody(review);
     return PopScope(
@@ -141,16 +145,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
           const SizedBox(height: 8),
           Text(
             'Is this the payment you made in Vizor?',
-            style: theme.textTheme.displaySmall?.copyWith(
-              fontSize: 28,
-              height: 34 / 28,
-            ),
+            style: theme.textTheme.displaySmall?.copyWith(fontSize: 28, height: 34 / 28),
           ),
           const SizedBox(height: 14),
-          if (!review.labelled) ...[
-            _unlabelledNotice(),
-            const SizedBox(height: 14),
-          ],
+          if (!review.labelled) ...[_unlabelledNotice(), const SizedBox(height: 14)],
           SignerCard(
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 4),
             child: Column(
@@ -190,10 +188,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 ],
                 const SizedBox(height: 14),
                 const Divider(height: 1),
-                _KeyValue(
-                  feeLabel(review.transactionCount),
-                  formatZec(review.feeZat),
-                ),
+                _KeyValue(feeLabel(review.transactionCount), formatZec(review.feeZat)),
                 if (review.labelled) ...[
                   const Divider(height: 1),
                   _KeyValue(
@@ -218,31 +213,21 @@ class _ReviewScreenState extends State<ReviewScreen> {
               ),
               onTap: _signing
                   ? null
-                  : () => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => ReviewDetailsScreen(review: review),
-                      ),
-                    ),
+                  : () => Navigator.of(
+                      context,
+                    ).push<void>(VaultRoute(builder: (_) => ReviewDetailsScreen(review: review))),
             ),
           ),
           for (final warning in review.warnings.where(
             (warning) => !warning.startsWith('Testnet only.'),
-          )) ...[
-            const SizedBox(height: 12),
-            QuietNotice(warning, warning: true),
-          ],
+          )) ...[const SizedBox(height: 12), QuietNotice(warning, warning: true)],
           const SizedBox(height: 8),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             value: _confirmed,
-            onChanged: _signing
-                ? null
-                : (value) => setState(() => _confirmed = value ?? false),
-            title: Text(
-              confirmationLabel(review),
-              style: theme.textTheme.bodyLarge,
-            ),
+            onChanged: _signing ? null : (value) => setState(() => _confirmed = value ?? false),
+            title: Text(confirmationLabel(review), style: theme.textTheme.bodyLarge),
           ),
           if (_error case final error?) ...[
             const SizedBox(height: 8),
@@ -326,10 +311,7 @@ class ReviewDetailsScreen extends StatelessWidget {
       children: [
         Text(
           'Where your ZEC goes',
-          style: theme.textTheme.displaySmall?.copyWith(
-            fontSize: 26,
-            height: 32 / 26,
-          ),
+          style: theme.textTheme.displaySmall?.copyWith(fontSize: 26, height: 32 / 26),
         ),
         const SizedBox(height: 6),
         Text.rich(
@@ -338,10 +320,7 @@ class ReviewDetailsScreen extends StatelessWidget {
               const TextSpan(text: 'Uses '),
               TextSpan(
                 text: formatZec(spent),
-                style: TextStyle(
-                  color: theme.colorScheme.onSurface,
-                  fontWeight: FontWeight.w500,
-                ),
+                style: TextStyle(color: theme.colorScheme.onSurface, fontWeight: FontWeight.w500),
               ),
               TextSpan(
                 text: ways > 1
@@ -366,10 +345,7 @@ class ReviewDetailsScreen extends StatelessWidget {
             ],
           ),
         ),
-        if (review.labelled) ...[
-          const SizedBox(height: 12),
-          const QuietNotice(otherWalletNote),
-        ],
+        if (review.labelled) ...[const SizedBox(height: 12), const QuietNotice(otherWalletNote)],
         const SizedBox(height: 12),
         SignerCard(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -442,9 +418,7 @@ List<ReviewShare> reviewShares(BatchReview review, Brightness brightness) {
   final neutral = dark ? const Color(0xFF7A7570) : const Color(0xFFA39E97);
   final labels = outputLabels(review.outputs, review.transactionCount);
   final showLabel = !review.labelled || review.transactionCount > 1;
-  final sent = review.outputs
-      .where((o) => o.kind == OutputKind.sentToOthers)
-      .length;
+  final sent = review.outputs.where((o) => o.kind == OutputKind.sentToOthers).length;
   var receiver = 0;
   ReviewShare output(int i, ReviewedOutput o) => switch (o.kind) {
     OutputKind.sentToOthers => ReviewShare(
@@ -508,13 +482,10 @@ List<String> outputLabels(List<ReviewedOutput> outputs, int transactionCount) {
   return [
     for (final output in outputs)
       () {
-        final number = counts[output.transaction] =
-            (counts[output.transaction] ?? 0) + 1;
+        final number = counts[output.transaction] = (counts[output.transaction] ?? 0) + 1;
         final pool = output.ironwood ? 'Ironwood' : 'Orchard';
         final label = 'Output $number · $pool';
-        return transactionCount > 1
-            ? 'Transaction ${output.transaction} · $label'
-            : label;
+        return transactionCount > 1 ? 'Transaction ${output.transaction} · $label' : label;
       }(),
   ];
 }
@@ -527,12 +498,8 @@ String feeLabel(int transactionCount) =>
 /// The caption of an output that stays in the account, shown for its memo.
 @visibleForTesting
 String ownMemoCaption(ReviewedOutput output, int transactionCount) {
-  final what = output.kind == OutputKind.change
-      ? 'Change back to you'
-      : 'To your own address';
-  return transactionCount > 1
-      ? 'Transaction ${output.transaction} · $what'
-      : what;
+  final what = output.kind == OutputKind.change ? 'Change back to you' : 'To your own address';
+  return transactionCount > 1 ? 'Transaction ${output.transaction} · $what' : what;
 }
 
 /// The words above the summary's amount.
@@ -570,9 +537,7 @@ String confirmationLabel(BatchReview review) {
   if (!review.labelled) {
     return 'I checked each output and understand that change is not labelled.';
   }
-  final recipients = review.outputs
-      .where((o) => o.kind == OutputKind.sentToOthers)
-      .length;
+  final recipients = review.outputs.where((o) => o.kind == OutputKind.sentToOthers).length;
   return switch (recipients) {
     0 => 'I checked where the funds go and the fee.',
     1 => 'The address and amount match what I entered in Vizor.',
@@ -589,10 +554,7 @@ const otherWalletNote =
 @visibleForTesting
 String formatZat(BigInt zats) {
   final digits = zats.abs().toString();
-  final grouped = digits.replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+$)'),
-    (_) => ',',
-  );
+  final grouped = digits.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
   return '${zats.isNegative ? '-' : ''}$grouped zat';
 }
 
@@ -610,18 +572,12 @@ class ZecAmount extends StatelessWidget {
         children: [
           TextSpan(
             text: ' ZEC',
-            style: TextStyle(
-              fontSize: 18,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            style: TextStyle(fontSize: 18, color: theme.colorScheme.onSurfaceVariant),
           ),
         ],
       ),
       semanticsLabel: formatZec(zats),
-      style: theme.textTheme.displayMedium?.copyWith(
-        fontSize: 40,
-        height: 46 / 40,
-      ),
+      style: theme.textTheme.displayMedium?.copyWith(fontSize: 40, height: 46 / 40),
     );
   }
 }
@@ -665,10 +621,7 @@ class ReviewAddress extends StatelessWidget {
         children: [
           TextSpan(text: address.substring(0, _head), style: marked),
           TextSpan(text: address.substring(_head, address.length - _tail)),
-          TextSpan(
-            text: address.substring(address.length - _tail),
-            style: marked,
-          ),
+          TextSpan(text: address.substring(address.length - _tail), style: marked),
         ],
       ),
       style: style,
@@ -686,8 +639,7 @@ String visibleMemoText(String text) => text.replaceAllMapped(
     r'[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F'
     r'\u2028-\u202E\u2060-\u2069\uFEFF]',
   ),
-  (m) =>
-      '⟨U+${m[0]!.codeUnitAt(0).toRadixString(16).toUpperCase().padLeft(4, '0')}⟩',
+  (m) => '⟨U+${m[0]!.codeUnitAt(0).toRadixString(16).toUpperCase().padLeft(4, '0')}⟩',
 );
 
 /// The memo an output carries to its recipient, as decrypted from the
@@ -715,17 +667,11 @@ class ReviewMemo extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(
-                  Icons.notes_rounded,
-                  size: 14,
-                  color: colors.onSurfaceVariant,
-                ),
+                Icon(Icons.notes_rounded, size: 14, color: colors.onSurfaceVariant),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    binary
-                        ? 'Memo · not text, ${memo.length ~/ 2} bytes'
-                        : 'Memo',
+                    binary ? 'Memo · not text, ${memo.length ~/ 2} bytes' : 'Memo',
                     style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
                   ),
                 ),
@@ -779,10 +725,7 @@ class _AddressWell extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    caption,
-                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
-                  ),
+                  child: Text(caption, style: theme.textTheme.bodySmall?.copyWith(fontSize: 12)),
                 ),
                 if (amount case final amount?)
                   Text(
@@ -810,12 +753,7 @@ class _AddressWell extends StatelessWidget {
 }
 
 class _KeyValue extends StatelessWidget {
-  const _KeyValue(
-    this.label,
-    this.value, {
-    this.strong = false,
-    this.mono = true,
-  });
+  const _KeyValue(this.label, this.value, {this.strong = false, this.mono = true});
   final String label, value;
   final bool strong, mono;
 
@@ -831,13 +769,8 @@ class _KeyValue extends StatelessWidget {
             child: Text(
               label,
               style: strong
-                  ? theme.textTheme.bodyLarge?.copyWith(
-                      color: ink,
-                      fontWeight: FontWeight.w500,
-                    )
-                  : theme.textTheme.bodyLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                  ? theme.textTheme.bodyLarge?.copyWith(color: ink, fontWeight: FontWeight.w500)
+                  : theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
           const SizedBox(width: 12),
@@ -870,9 +803,7 @@ class _StackedValue extends StatelessWidget {
         children: [
           Text(
             label,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
+            style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 4),
           SelectableText(
@@ -912,9 +843,7 @@ class _ShareBar extends StatelessWidget {
             builder: (context, constraints) {
               final room = constraints.maxWidth - _gap * (visible.length - 1);
               // Small parts keep a visible minimum; the rest share what is left.
-              final small = [
-                for (final s in visible) room * (s.zats / total) < _minimum,
-              ];
+              final small = [for (final s in visible) room * (s.zats / total) < _minimum];
               final smallCount = small.where((x) => x).length;
               final largeZats = [
                 for (final (i, s) in visible.indexed)
@@ -1006,9 +935,7 @@ class _ShareRow extends StatelessWidget {
                             fontFamily: 'GeistMono',
                             fontSize: 14,
                             fontWeight: FontWeight.w500,
-                            color: share.positive
-                                ? colors.tertiary
-                                : colors.onSurface,
+                            color: share.positive ? colors.tertiary : colors.onSurface,
                           ),
                         ),
                         Text(formatZat(share.zats), style: mono),

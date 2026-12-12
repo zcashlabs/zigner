@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
@@ -8,13 +8,7 @@ import '../security/seed_vault.dart';
 class DeviceConnections extends StatefulWidget {
   const DeviceConnections({super.key, required this.builder});
 
-  final Widget Function(
-    BuildContext context,
-    bool? airplane,
-    bool? online,
-    bool? wifi,
-  )
-  builder;
+  final Widget Function(BuildContext context, bool? airplane, bool? online, bool? wifi) builder;
 
   @override
   State<DeviceConnections> createState() => _DeviceConnectionsState();
@@ -33,8 +27,7 @@ class _DeviceConnectionsState extends State<DeviceConnections> {
   }
 
   Future<void> _refresh() async {
-    if (_pending ||
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+    if (_pending || WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
       return;
     }
     _pending = true;
@@ -45,6 +38,8 @@ class _DeviceConnectionsState extends State<DeviceConnections> {
       }
     } on MissingPluginException {
       _timer?.cancel();
+    } on VaultReplyTimeout {
+      if (mounted && _status != null) setState(() => _status = null);
     } on PlatformException {
       if (mounted && _status != null) setState(() => _status = null);
     } finally {
@@ -59,12 +54,8 @@ class _DeviceConnectionsState extends State<DeviceConnections> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(
-    context,
-    _status?.airplane,
-    _status?.online,
-    _status?.wifi,
-  );
+  Widget build(BuildContext context) =>
+      widget.builder(context, _status?.airplane, _status?.online, _status?.wifi);
 }
 
 class OpenQuickSettings extends StatelessWidget {
@@ -94,11 +85,7 @@ class OpenQuickSettings extends StatelessWidget {
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 44),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        textStyle: const TextStyle(
-          fontFamily: 'Geist',
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
-        ),
+        textStyle: const TextStyle(fontFamily: 'Geist', fontSize: 14, fontWeight: FontWeight.w500),
       ),
       child: label,
     );

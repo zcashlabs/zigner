@@ -1,16 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/signer_theme.dart';
 
 enum VaultIllustrationKind { airGap, paper, lock, seal }
 
 class VaultIllustration extends StatelessWidget {
-  const VaultIllustration(
-    this.kind, {
-    super.key,
-    this.width = 200,
-    this.height = 120,
-  });
+  const VaultIllustration(this.kind, {super.key, this.width = 200, this.height = 120});
 
   final VaultIllustrationKind kind;
   final double width, height;
@@ -63,31 +58,15 @@ class _InkDrawing extends CustomPainter {
           canvas.drawCircle(Offset(x.toDouble(), 57), 1.5, fill);
         }
       case VaultIllustrationKind.paper:
-        final paper = RRect.fromRectXY(
-          const Rect.fromLTWH(57, 14, 86, 92),
-          2,
-          2,
-        );
+        final paper = RRect.fromRectXY(const Rect.fromLTWH(57, 14, 86, 92), 2, 2);
         _shade(canvas, paper, fill);
         canvas.drawRRect(paper, pen);
         for (var y = 37; y < 95; y += 13) {
-          canvas.drawLine(
-            Offset(70, y.toDouble()),
-            Offset(76, y.toDouble()),
-            pen,
-          );
-          canvas.drawLine(
-            Offset(84, y.toDouble()),
-            Offset(121, y.toDouble()),
-            pen,
-          );
+          canvas.drawLine(Offset(70, y.toDouble()), Offset(76, y.toDouble()), pen);
+          canvas.drawLine(Offset(84, y.toDouble()), Offset(121, y.toDouble()), pen);
         }
       case VaultIllustrationKind.lock:
-        final body = RRect.fromRectXY(
-          const Rect.fromLTWH(63, 50, 74, 52),
-          4,
-          4,
-        );
+        final body = RRect.fromRectXY(const Rect.fromLTWH(63, 50, 74, 52), 4, 4);
         _shade(canvas, body, fill);
         canvas.drawRRect(body, pen);
         canvas.drawPath(
@@ -104,11 +83,7 @@ class _InkDrawing extends CustomPainter {
         const center = Offset(100, 60);
         final gold = Paint()..color = SignerColors.gold;
         canvas.drawCircle(center, 47, Paint()..color = const Color(0xFFFFE2A0));
-        _shade(
-          canvas,
-          RRect.fromRectXY(const Rect.fromLTWH(53, 13, 94, 94), 47, 47),
-          gold,
-        );
+        _shade(canvas, RRect.fromRectXY(const Rect.fromLTWH(53, 13, 94, 94), 47, 47), gold);
         canvas.drawCircle(center, 47, pen..color = SignerColors.ink);
         canvas.drawCircle(center, 33, Paint()..color = Colors.white);
         canvas.drawCircle(center, 33, pen);
@@ -139,6 +114,5 @@ class _InkDrawing extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_InkDrawing oldDelegate) =>
-      oldDelegate.kind != kind || oldDelegate.ink != ink;
+  bool shouldRepaint(_InkDrawing oldDelegate) => oldDelegate.kind != kind || oldDelegate.ink != ink;
 }

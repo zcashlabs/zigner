@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
@@ -21,10 +21,11 @@ class BackupQuiz extends StatefulWidget {
 class _BackupQuizState extends State<BackupQuiz> {
   int _question = 0;
   bool _busy = false;
+  bool _completed = false;
   String? _message, _wrongWord;
   int? _lastCorrectWord;
   Future<void> _answer(String word) async {
-    if (_busy) return;
+    if (_busy || _completed) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -33,9 +34,10 @@ class _BackupQuizState extends State<BackupQuiz> {
     try {
       final result = await const SeedVault().checkBackupWord(_question, word);
       if (!mounted) return;
-      if (result.complete) {
+      if (result.complete && result.correct) {
+        _completed = true;
         widget.onComplete();
-      } else if (result.correct) {
+      } else if (result.correct && _question + 1 < widget.questions.length) {
         setState(() {
           _lastCorrectWord = widget.questions[_question].index + 1;
           _question++;
@@ -56,7 +58,11 @@ class _BackupQuizState extends State<BackupQuiz> {
 
   @override
   Widget build(BuildContext context) {
-    final question = widget.questions[_question];
+    final questions = widget.questions;
+    if (questions.length != 3) {
+      return const QuietNotice('Could not load the backup check. Try again.', warning: true);
+    }
+    final question = questions[_question];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -68,14 +74,8 @@ class _BackupQuizState extends State<BackupQuiz> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
-              Text(
-                "What's written next to",
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              Text(
-                '#${question.index + 1}',
-                style: Theme.of(context).textTheme.displayMedium,
-              ),
+              Text("What's written next to", style: Theme.of(context).textTheme.headlineSmall),
+              Text('#${question.index + 1}', style: Theme.of(context).textTheme.displayMedium),
               const SizedBox(height: 18),
               LayoutBuilder(
                 builder: (context, constraints) => Wrap(
@@ -89,20 +89,13 @@ class _BackupQuizState extends State<BackupQuiz> {
                           onPressed: _busy ? null : () => _answer(word),
                           style: word == _wrongWord
                               ? OutlinedButton.styleFrom(
-                                  foregroundColor: Theme.of(context)
-                                      .colorScheme
-                                      .error,
-                                  side: BorderSide(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
+                                  foregroundColor: Theme.of(context).colorScheme.error,
+                                  side: BorderSide(color: Theme.of(context).colorScheme.error),
                                 )
                               : null,
                           child: Text(
                             word,
-                            style: const TextStyle(
-                              fontFamily: 'GeistMono',
-                              fontSize: 14,
-                            ),
+                            style: const TextStyle(fontFamily: 'GeistMono', fontSize: 14),
                           ),
                         ),
                       ),
@@ -115,13 +108,9 @@ class _BackupQuizState extends State<BackupQuiz> {
         if (_message != null) ...[
           const SizedBox(height: 16),
           QuietNotice(_message!, tone: NoticeTone.danger),
-        ] else if (widget.showCorrectAnswerFeedback &&
-            _lastCorrectWord != null) ...[
+        ] else if (widget.showCorrectAnswerFeedback && _lastCorrectWord != null) ...[
           const SizedBox(height: 16),
-          QuietNotice(
-            'Word #$_lastCorrectWord was right.',
-            tone: NoticeTone.success,
-          ),
+          QuietNotice('Word #$_lastCorrectWord was right.', tone: NoticeTone.success),
         ],
       ],
     );

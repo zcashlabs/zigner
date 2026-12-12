@@ -342,34 +342,41 @@ pub(crate) fn set_user_address(pczt: Pczt, index: usize, user_address: String) -
 /// their signature and `alpha`; only the real spend keeps `alpha` for the
 /// signer (see Vizor's `batch_redaction_elides_verified_fields_and_signs_identically`).
 pub(crate) fn vizor_compact_view(pczt: Pczt) -> Pczt {
-    let preauthorized = pczt
-        .ironwood()
-        .actions()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, action)| action.spend().spend_auth_sig().is_some().then_some(index))
-        .collect::<Vec<_>>();
-    assert!(
-        !preauthorized.is_empty(),
-        "the IO finalizer pre-signs the padding spend"
-    );
-    Redactor::new(pczt)
-        .redact_ironwood_with(|mut bundle| {
-            bundle.clear_zkproof();
-            bundle.clear_bsk();
-            bundle.redact_actions(|mut action| {
-                action.clear_spend_witness();
-                action.clear_spend_fvk();
+    use pczt::roles::redactor::orchard::OrchardRedactor;
+
+    fn signed_indices(bundle: &pczt::orchard::Bundle) -> Vec<usize> {
+        bundle
+            .actions()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, action)| {
+                action.spend().spend_auth_sig().is_some().then_some(index)
+            })
+            .collect()
+    }
+
+    fn compact(mut bundle: OrchardRedactor<'_>, preauthorized: &[usize]) {
+        bundle.clear_zkproof();
+        bundle.clear_bsk();
+        bundle.redact_actions(|mut action| {
+            action.clear_spend_witness();
+            action.clear_spend_fvk();
+        });
+        for &index in preauthorized {
+            bundle.redact_action(index, |mut action| {
+                action.clear_spend_auth_sig();
+                action.clear_spend_alpha();
             });
-            for &index in &preauthorized {
-                bundle.redact_action(index, |mut action| {
-                    action.clear_spend_auth_sig();
-                    action.clear_spend_alpha();
-                });
-            }
-            bundle.compact_resolvable_fields();
-            bundle.clear_anchor();
-        })
+        }
+        bundle.compact_resolvable_fields();
+        bundle.clear_anchor();
+    }
+
+    let orchard = signed_indices(pczt.orchard());
+    let ironwood = signed_indices(pczt.ironwood());
+    Redactor::new(pczt)
+        .redact_orchard_with(|bundle| compact(bundle, &orchard))
+        .redact_ironwood_with(|bundle| compact(bundle, &ironwood))
         .finish()
 }
 
@@ -418,7 +425,11 @@ pub(crate) fn tamper_payee_ciphertext(pczt: Pczt) -> Pczt {
         .filter(|(_, window)| *window == original.as_slice())
         .map(|(position, _)| position)
         .collect::<Vec<_>>();
-    assert_eq!(positions.len(), 1, "the payee ciphertext must be unambiguous");
+    assert_eq!(
+        positions.len(),
+        1,
+        "the payee ciphertext must be unambiguous"
+    );
     // Inside the memo part of the note plaintext.
     bytes[positions[0] + 200] ^= 0x01;
     Pczt::parse(&bytes).unwrap()

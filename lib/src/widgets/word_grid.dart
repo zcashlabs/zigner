@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/signer_theme.dart';
 
@@ -13,9 +13,7 @@ class WordGrid extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final twoColumns = MediaQuery.textScalerOf(context).scale(15) <= 22;
-        final width = twoColumns
-            ? (constraints.maxWidth - 20) / 2
-            : constraints.maxWidth;
+        final width = twoColumns ? (constraints.maxWidth - 20) / 2 : constraints.maxWidth;
         return Wrap(
           spacing: 20,
           children: [
@@ -25,9 +23,7 @@ class WordGrid extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     border: Border(
-                      bottom: BorderSide(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+                      bottom: BorderSide(color: Theme.of(context).colorScheme.outline),
                     ),
                   ),
                   child: ConstrainedBox(
@@ -39,19 +35,14 @@ class WordGrid extends StatelessWidget {
                           style: TextStyle(
                             fontFamily: 'GeistMono',
                             fontSize: 11,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             word,
-                            style: const TextStyle(
-                              fontFamily: 'GeistMono',
-                              fontSize: 15,
-                            ),
+                            style: const TextStyle(fontFamily: 'GeistMono', fontSize: 15),
                           ),
                         ),
                       ],

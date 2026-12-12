@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
@@ -13,6 +15,7 @@ class VaultStatus {
     this.introSeen = false,
     this.screenLock,
     this.changeDetection = false,
+    this.erasePending = false,
   });
   final bool hasSigner;
   final bool ready;
@@ -20,7 +23,7 @@ class VaultStatus {
   final String? error, version;
   final bool introSeen;
   final bool? screenLock;
-  final bool backupChecked, internetPermission;
+  final bool backupChecked, internetPermission, erasePending;
 
   /// Whether the encrypted viewing-key file is stored, so unlocking loads the
   /// keys that label change. The keys themselves never reach Dart.
@@ -37,8 +40,11 @@ class VaultStatus {
     introSeen: introSeen,
     screenLock: screenLock,
     changeDetection: on,
+    erasePending: erasePending,
   );
-  String get protectionLabel => switch (protection) {
+  String get protectionLabel => labelForProtection(protection);
+
+  static String labelForProtection(String? protection) => switch (protection) {
     'strongbox' => 'StrongBox secure element',
     'tee' => 'Hardware-backed Android Keystore',
     _ => 'Protection unavailable',
@@ -56,11 +62,7 @@ class BackupQuestion {
 }
 
 class PhraseInspection {
-  const PhraseInspection({
-    required this.count,
-    required this.valid,
-    required this.suggestions,
-  });
+  const PhraseInspection({required this.count, required this.valid, required this.suggestions});
   final int count;
   final bool valid;
   final List<String> suggestions;
@@ -71,10 +73,12 @@ class RecoveryDraft {
     required this.words,
     required this.challenge,
     required this.questions,
+    this.protection,
   });
   final List<String> words;
   final List<int> challenge;
   final List<BackupQuestion> questions;
+  final String? protection;
 }
 
 /// A signed Vizor batch: the request id, signature count and response QR parts.
@@ -98,6 +102,24 @@ class VaultInterrupted implements Exception {
   String toString() => message;
 }
 
+class VaultReplyTimeout implements Exception {
+  const VaultReplyTimeout();
+}
+
+class _ReplyDeadline {
+  final expired = Completer<Never>();
+  Timer? _timer;
+
+  void start(Duration duration) {
+    _timer?.cancel();
+    if (!expired.isCompleted) {
+      _timer = Timer(duration, () => expired.completeError(const VaultReplyTimeout()));
+    }
+  }
+
+  void cancel() => _timer?.cancel();
+}
+
 /// Native Android owns generation, encrypted storage and authenticated
 /// unlocking. Export and signing run in Android and Rust: no seed, phrase or
 /// passphrase byte ever reaches Dart for them.
@@ -106,33 +128,41 @@ class SeedVault {
   static const channel = MethodChannel('org.zcash.zigner/seed_vault');
   // Session UI only; every native encrypt/decrypt still requires a fresh CryptoObject.
   static bool authenticationInProgress = false;
-  static final authenticationCompleted =
-      ValueNotifier<({int sequence, bool succeeded})>((
-        sequence: 0,
-        succeeded: false,
-      ));
+  static final authenticationCompleted = ValueNotifier<({int sequence, bool succeeded})>((
+    sequence: 0,
+    succeeded: false,
+  ));
 
   /// Incremented when Android interrupts an export or signing operation; the
   /// vault gate locks the session on every change.
   static final sessionInterrupted = ValueNotifier<int>(0);
+  static final _sessionEpoch = ValueNotifier<int>(0);
+  static ValueListenable<int> get sessionEpoch => _sessionEpoch;
+  static void endSession() => _sessionEpoch.value++;
 
   static int _sequence = 0;
+  static int? _authReservation;
   static int? _activeToken;
+  static _ReplyDeadline? _activeDeadline;
   static bool _handlerInstalled = false;
+  static const _promptTimeout = Duration(seconds: 165);
+  static const _replyTimeout = Duration(seconds: 15);
+  static const _ownershipTimeout = Duration(seconds: 3);
 
-  /// Android reports when the system prompt interval ends
-  /// (`authorizationEnded`), so a lost reply can never keep the session
-  /// unlocked across a background.
   static void _ensureHandler() {
     if (_handlerInstalled) return;
     _handlerInstalled = true;
     channel.setMethodCallHandler((call) async {
-      if (call.method != 'authorizationEnded') return null;
-      final arguments = call.arguments as Map<dynamic, dynamic>;
-      _authorizationEnded(
-        arguments['opId'] as int,
-        arguments['authorized'] == true,
-      );
+      if (call.method == 'authorizationEnded') {
+        final arguments = call.arguments;
+        if (arguments is Map && arguments['opId'] is int && arguments['authorized'] is bool) {
+          final token = arguments['opId'] as int;
+          if (_activeToken == token) {
+            _activeDeadline?.start(_replyTimeout);
+            _authorizationEnded(token, arguments['authorized'] as bool);
+          }
+        }
+      }
       return null;
     });
   }
@@ -140,13 +170,18 @@ class SeedVault {
   @visibleForTesting
   static void resetForTest() {
     _tail = null;
+    _queueGeneration++;
+    _pendingCalls = 0;
+    _authReservation = null;
     _handlerInstalled = false;
     _activeToken = null;
+    _activeDeadline?.cancel();
+    _activeDeadline = null;
+    _replyRecovery = null;
+    _needsStatus = false;
     authenticationInProgress = false;
   }
 
-  /// Ends the prompt interval of [token] once: on Android's signal or on the
-  /// reply, whichever comes first. Stale tokens are ignored.
   static void _authorizationEnded(int token, bool authorized) {
     if (_activeToken != token) return;
     _activeToken = null;
@@ -157,59 +192,137 @@ class SeedVault {
     );
   }
 
-  static Future<T> _authenticate<T>(Future<T> Function(int opId) action) async {
+  static Future<T?> _authenticate<T>(String method, [Map<String, Object?>? arguments]) async {
     _ensureHandler();
-    final token = ++_sequence;
+    if (_authReservation != null) throw _busy();
+    _sequence = (_sequence % 0x7fffffff) + 1;
+    final token = _sequence;
+    final session = _sessionEpoch.value;
+    _authReservation = token;
+    try {
+      return await _serial(method, () {
+        if (session != _sessionEpoch.value) {
+          throw const VaultInterrupted('Zigner was locked. Unlock and try again.');
+        }
+        return _awaitAuthenticated<T>(method, token, arguments);
+      }, opId: token);
+    } finally {
+      if (_authReservation == token) _authReservation = null;
+    }
+  }
+
+  static Future<T?> _awaitAuthenticated<T>(
+    String method,
+    int token,
+    Map<String, Object?>? arguments,
+  ) async {
+    final deadline = _ReplyDeadline()..start(_promptTimeout);
+    _activeDeadline = deadline;
     _activeToken = token;
     authenticationInProgress = true;
     var succeeded = false;
     try {
-      final result = await action(token);
+      final result = await Future.any<T?>([
+        channel.invokeMethod<T>(method, {...?arguments, 'opId': token}),
+        deadline.expired.future,
+      ]);
       succeeded = true;
       return result;
     } on PlatformException catch (e) {
       if (e.code == 'VAULT_INTERRUPTED') {
         sessionInterrupted.value++;
-        throw VaultInterrupted(
-          e.message ?? 'Zigner was locked because you left it.',
-        );
+        throw VaultInterrupted(e.message ?? 'Zigner was locked because you left it.');
       }
       rethrow;
     } finally {
+      deadline.cancel();
+      if (identical(_activeDeadline, deadline)) _activeDeadline = null;
       _authorizationEnded(token, succeeded);
     }
   }
 
-  // Route disposal and device-status refresh can overlap. Serialize channel calls
-  // so an idle-draft cleanup cannot collide with a CryptoObject operation.
+  static const _maxPendingCalls = 4;
+  static int _pendingCalls = 0;
   static Future<void>? _tail;
-  static Future<T> _serial<T>(Future<T> Function() action) {
-    final previous = _tail;
-    final result = previous == null ? action() : previous.then((_) => action());
-    final settled = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    _tail = settled;
-    settled.then((_) {
-      if (identical(_tail, settled)) _tail = null;
-    });
-    return result;
-  }
-
-  static Future<T?> _invoke<T>(String method, [dynamic arguments]) =>
-      _serial(() => channel.invokeMethod<T>(method, arguments));
-  static Future<Map<String, dynamic>?> _map(
-    String method, [
-    dynamic arguments,
-  ]) => _serial(
-    () => channel.invokeMapMethod<String, dynamic>(method, arguments),
+  static int _queueGeneration = 0;
+  static ({int id, int? opId})? _replyRecovery;
+  static bool _needsStatus = false;
+  static bool get needsStatusReconciliation => _replyRecovery != null || _needsStatus;
+  static PlatformException _busy() => PlatformException(
+    code: 'BUSY',
+    message: 'Finish or cancel the current vault operation first.',
   );
 
-  Future<String> appearance() async =>
-      await _invoke<String>('appearance') ?? 'system';
-  Future<void> setAppearance(String mode) =>
-      _invoke<void>('setAppearance', {'mode': mode});
+  static Future<Map<String, dynamic>?> _recoverNativeReply(({int id, int? opId}) recovery) =>
+      channel
+          .invokeMapMethod<String, dynamic>('vaultOperationState', {
+            'recoveryId': recovery.id,
+            'opId': recovery.opId,
+          })
+          .timeout(_ownershipTimeout, onTimeout: () => throw _busy());
+
+  static Future<void> _recoverAdmission(String method) async {
+    final recovery = _replyRecovery;
+    if (recovery != null) {
+      final state = await _recoverNativeReply(recovery);
+      if (state?['idle'] != true || state?['recoveredReply'] != recovery.id) throw _busy();
+      _replyRecovery = null;
+    }
+    if (_needsStatus && method != 'status') {
+      throw PlatformException(
+        code: 'VAULT_STATUS_REQUIRED',
+        message: 'Check the vault before trying again.',
+      );
+    }
+  }
+
+  static Future<T> _serial<T>(String method, Future<T> Function() action, {int? opId}) async {
+    if (_pendingCalls >= _maxPendingCalls) throw _busy();
+    _pendingCalls++;
+    final generation = _queueGeneration;
+    final previous = _tail;
+    final slot = Completer<void>();
+    _tail = slot.future;
+    try {
+      if (previous != null) await previous;
+      if (generation != _queueGeneration) throw const VaultReplyTimeout();
+      await _recoverAdmission(method);
+      try {
+        return await action();
+      } on VaultReplyTimeout {
+        _queueGeneration++;
+        _pendingCalls = 0;
+        final recovery = (id: _queueGeneration, opId: opId);
+        _replyRecovery = recovery;
+        _recoverNativeReply(recovery).ignore();
+        if (method == 'save' || method == 'erase' || method == 'finishErase') {
+          _needsStatus = true;
+        }
+        if (method != 'status') sessionInterrupted.value++;
+        rethrow;
+      }
+    } finally {
+      if (generation == _queueGeneration) _pendingCalls--;
+      if (identical(_tail, slot.future)) _tail = null;
+      slot.complete();
+    }
+  }
+
+  static Future<T?> _invoke<T>(String method, [dynamic arguments]) => _serial(
+    method,
+    () => channel
+        .invokeMethod<T>(method, arguments)
+        .timeout(_replyTimeout, onTimeout: () => throw const VaultReplyTimeout()),
+  );
+  static Future<Map<String, dynamic>?> _map(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async => (await _invoke<Map<Object?, Object?>>(method, arguments))?.cast<String, dynamic>();
+  static Future<Map<String, dynamic>?> _authMap(String method) async =>
+      (await _authenticate<Map<Object?, Object?>>(method))?.cast<String, dynamic>();
+
+  Future<String> appearance() async => await _invoke<String>('appearance') ?? 'system';
+  Future<void> setAppearance(String mode) => _invoke<void>('setAppearance', {'mode': mode});
 
   Future<void> finishIntro() => _invoke<void>('finishIntro');
 
@@ -227,12 +340,12 @@ class SeedVault {
 
   Future<VaultStatus> status() async {
     final data = await _map('status');
-    if (data == null) {
+    if (data == null || data['hasSigner'] is! bool || data['ready'] is! bool) {
       throw StateError('Android seed protection is unavailable.');
     }
-    return VaultStatus(
-      hasSigner: data['hasSigner'] == true,
-      ready: data['ready'] == true,
+    final status = VaultStatus(
+      hasSigner: data['hasSigner'] as bool,
+      ready: data['ready'] as bool,
       protection: data['protection'] as String? ?? 'unavailable',
       error: data['error'] as String?,
       backupChecked: data['backupChecked'] == true,
@@ -241,7 +354,10 @@ class SeedVault {
       introSeen: data['introSeen'] == true,
       screenLock: data['screenLock'] as bool?,
       changeDetection: data['changeDetection'] == true,
+      erasePending: data['erasePending'] == true,
     );
+    _needsStatus = false;
+    return status;
   }
 
   Future<RecoveryDraft> generate({String passphrase = ''}) async {
@@ -249,48 +365,53 @@ class SeedVault {
     return RecoveryDraft(
       words: List<String>.from(data!['words'] as List),
       challenge: List<int>.from(data['challenge'] as List),
-      questions: (data['questions'] as List)
-          .map((q) => BackupQuestion.fromMap(q as Map))
-          .toList(),
+      questions: (data['questions'] as List).map((q) => BackupQuestion.fromMap(q as Map)).toList(),
+      protection: data['protection'] as String?,
     );
   }
 
-  Future<void> prepareImport(String mnemonic, {String passphrase = ''}) =>
-      _invoke<void>('prepareImport', {
-        'mnemonic': mnemonic,
-        'passphrase': passphrase,
-      });
+  Future<void> prepareImport(String mnemonic, {String passphrase = ''}) async {
+    await prepareImportWithProtection(mnemonic, passphrase: passphrase);
+  }
+
+  Future<String?> prepareImportWithProtection(String mnemonic, {String passphrase = ''}) async {
+    final data = await _map('prepareImport', {'mnemonic': mnemonic, 'passphrase': passphrase});
+    return data?['protection'] as String?;
+  }
+
   Future<void> confirmBackup(List<String> answers) =>
       _invoke<void>('confirmBackup', {'answers': answers});
 
   /// Saves the signer. Returns whether change detection can be turned on now
   /// with [sealViewKeys]; false if this phone cannot hold its key.
-  Future<bool> save() => _authenticate((opId) async {
-    final data = await _map('save', {'opId': opId});
-    return data?['changeDetection'] == 'pending';
-  });
+  Future<bool> save() async => (await saveWithProtection()).pending;
 
-  /// Unlocks the session. Returns whether change detection is on: Android
-  /// then decrypted only the viewing-key file, never the seed.
-  Future<bool> unlock() => _authenticate((opId) async {
-    final data = await _map('unlock', {'opId': opId});
-    return data?['changeDetection'] == true;
-  });
+  Future<({bool pending, String? protection})> saveWithProtection() async {
+    final data = await _authMap('save');
+    return (
+      pending: data?['changeDetection'] == 'pending',
+      protection: data?['protection'] as String?,
+    );
+  }
 
-  /// Seals the viewing keys derived by [save] or [prepareViewKeys] under
-  /// their own hardware key (one prompt), and labels reviews from now on.
-  Future<void> sealViewKeys() =>
-      _authenticate((opId) => _invoke<void>('sealViewKeys', {'opId': opId}));
+  /// Unlocks the session. Returns whether Android loaded the viewing keys.
+  Future<bool> unlock() async => (await _authMap('unlock'))?['changeDetection'] == true;
 
-  /// Repair, first step: decrypts the signer (one prompt) to derive the
-  /// viewing keys again. Finish with [sealViewKeys].
-  Future<void> prepareViewKeys() => _authenticate(
-    (opId) => _invoke<Object?>('prepareViewKeys', {'opId': opId}),
-  );
-  Future<void> erase(String confirmation) => _authenticate(
-    (opId) =>
-        _invoke<void>('erase', {'confirmation': confirmation, 'opId': opId}),
-  );
+  /// Seals the pending viewing keys with fresh authentication.
+  Future<void> sealViewKeys() async {
+    await _authenticate<void>('sealViewKeys');
+  }
+
+  /// Derives the viewing keys for repair. Finish with [sealViewKeys].
+  Future<void> prepareViewKeys() async {
+    await _authenticate<Object?>('prepareViewKeys');
+  }
+
+  Future<void> erase(String confirmation) async {
+    await _authenticate<void>('erase', {'confirmation': confirmation});
+  }
+
+  Future<void> finishErase() => _invoke<void>('finishErase');
   Future<void> openSecuritySettings() => _invoke<void>('openSecuritySettings');
   Future<void> restartBackupCheck() => _invoke<void>('restartBackupCheck');
   Future<void> skipBackupCheckForDebug() {
@@ -300,26 +421,16 @@ class SeedVault {
     return _invoke<void>('skipBackupCheckForDebug');
   }
 
-  Future<({bool correct, bool complete})> checkBackupWord(
-    int question,
-    String word,
-  ) async {
-    final data = await _map('checkBackupWord', {
-      'question': question,
-      'word': word,
-    });
-    return (
-      correct: data?['correct'] == true,
-      complete: data?['complete'] == true,
-    );
+  Future<({bool correct, bool complete})> checkBackupWord(int question, String word) async {
+    final data = await _map('checkBackupWord', {'question': question, 'word': word});
+    return (correct: data?['correct'] == true, complete: data?['complete'] == true);
   }
 
-  Future<List<BackupQuestion>> practiceBackup() => _authenticate((opId) async {
-    final data = await _map('practiceBackup', {'opId': opId});
-    return (data!['questions'] as List)
-        .map((q) => BackupQuestion.fromMap(q as Map))
-        .toList();
-  });
+  Future<List<BackupQuestion>> practiceBackup() async {
+    final data = await _authMap('practiceBackup');
+    return (data!['questions'] as List).map((q) => BackupQuestion.fromMap(q as Map)).toList();
+  }
+
   Future<PhraseInspection> inspectPhrase(String mnemonic) async {
     final data = await _map('inspectPhrase', {'mnemonic': mnemonic});
     return PhraseInspection(
@@ -333,10 +444,10 @@ class SeedVault {
 
   /// The viewing-key export QR parts. Android decrypts the vault and Rust
   /// derives the key; only the QR text comes back.
-  Future<List<String>> exportAccount() => _authenticate((opId) async {
-    final parts = await _invoke<List<Object?>>('exportAccount', {'opId': opId});
+  Future<List<String>> exportAccount() async {
+    final parts = await _authenticate<List<Object?>>('exportAccount');
     return List<String>.from(parts!);
-  });
+  }
 
   /// Signs exactly the reviewed request: [requestDigest] is the review's
   /// digest, and Rust refuses to sign bytes with a different digest.
@@ -346,19 +457,18 @@ class SeedVault {
     Uint8List cbor,
     String requestDigest,
     String reviewDigest,
-  ) => _authenticate((opId) async {
-    final data = await _map('signBatch', {
+  ) async {
+    final data = await _authenticate<Map<Object?, Object?>>('signBatch', {
       'cbor': cbor,
       'requestDigest': requestDigest,
       'reviewDigest': reviewDigest,
-      'opId': opId,
     });
     return SignedBatchResult(
       requestIdHex: data!['requestIdHex'] as String,
       signatureCount: data['signatureCount'] as int,
       urParts: List<String>.from(data['urParts'] as List),
     );
-  });
+  }
 }
 
 /// The message Android sends when the labels shown at review were not this
@@ -368,14 +478,12 @@ const reviewLabelsRefused =
     'Change detection has been turned off until you turn it on again from a review.';
 
 /// Android's reply when a change-detection seal finds no pending keys.
-const sealExpired =
-    'This step expired. You can turn on change detection later from a review.';
+const sealExpired = 'This step expired. You can turn on change detection later from a review.';
 
 String vaultErrorMessage(Object error) => switch (error) {
   VaultInterrupted(:final message) => message,
-  PlatformException(:final message) =>
-    message ?? 'Android seed protection is unavailable.',
-  MissingPluginException() =>
-    'Seed protection requires the Android app on a supported device.',
+  VaultReplyTimeout() => 'Android did not finish responding. Check the vault and try again.',
+  PlatformException(:final message) => message ?? 'Android seed protection is unavailable.',
+  MissingPluginException() => 'Seed protection requires the Android app on a supported device.',
   _ => 'Could not complete the operation. Your stored signer has not been replaced.',
 };

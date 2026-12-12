@@ -1,5 +1,5 @@
 import 'package:airgapped_zcash_signer/src/widgets/qr_camera.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -61,9 +61,11 @@ void main() {
   });
 
   Future<void> pumpCamera(WidgetTester tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: QrCamera(onCode: codes.add)),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: QrCamera(onCode: codes.add)),
+      ),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -122,6 +124,7 @@ void main() {
       await fromCamera(tester, 'code', 'UR:ZCASH-SIGN-BATCH/1-9/LPBT');
       await fromCamera(tester, 'code', '');
       await fromCamera(tester, 'code', 42);
+      await fromCamera(tester, 'code', 'A' * (QrCamera.maxCodeCharacters + 1));
       expect(codes, ['UR:ZCASH-SIGN-BATCH/1-9/LPBT']);
     });
 

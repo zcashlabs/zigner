@@ -1,8 +1,9 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/connection_status.dart';
 import 'account_export_screen.dart';
@@ -27,19 +28,19 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _busy = false;
   late VaultStatus _status = widget.vaultStatus;
   Future<void> _scan() async {
-    final payload = await Navigator.of(context).push<List<int>>(
-      MaterialPageRoute(builder: (_) => const QrScannerScreen()),
-    );
-    if (payload == null || !mounted) return;
-    // One owned snapshot, read-only from here on: the bytes reviewed are the
-    // bytes sent for signing.
-    final cbor = Uint8List.fromList(payload).asUnmodifiableView();
+    if (_busy) return;
     setState(() => _busy = true);
+    final payload = await Navigator.of(context)
+        .push<Uint8List>(VaultRoute(builder: (_) => const QrScannerScreen()));
+    if (!mounted) return;
     try {
+      if (payload == null) return;
+      // Ownership transfers from the scanner. Review and signing share these bytes.
+      final cbor = payload.asUnmodifiableView();
       final review = inspectVizorBatch(cbor: cbor);
       if (!mounted) return;
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
+        VaultRoute(
           builder: (_) => ReviewScreen(
             review: review,
             cbor: cbor,
@@ -52,9 +53,8 @@ class _HomeScreenState extends State<HomeScreen> {
       await _refreshStatus();
     } catch (e) {
       if (!mounted) return;
-      final retry = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(builder: (_) => RequestRejectedScreen(reason: '$e')),
-      );
+      final retry = await Navigator.of(context)
+          .push<bool>(VaultRoute(builder: (_) => RequestRejectedScreen(reason: '$e')));
       if (mounted && retry == true) {
         setState(() => _busy = false);
         return _scan();
@@ -68,20 +68,24 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _refreshStatus() async {
     try {
       final status = await const SeedVault().status();
-      if (mounted) setState(() => _status = status);
+      if (!mounted) return;
+      if (!status.hasSigner || status.erasePending) {
+        widget.onErased();
+      } else {
+        setState(() => _status = status);
+      }
     } catch (_) {}
   }
 
   Future<void> _turnOnChangeDetection() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const ChangeDetectionScreen()),
-    );
+    await Navigator.of(context)
+        .push<void>(VaultRoute(builder: (_) => const ChangeDetectionScreen()));
     await _refreshStatus();
   }
 
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      VaultRoute(
         builder: (_) => SettingsScreen(
           onLock: widget.onLock,
           onErased: widget.onErased,
@@ -114,9 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               _SafetyPill(
                 _status.backupChecked ? 'Backup checked' : 'Backup unchecked',
-                tone: _status.backupChecked
-                    ? NoticeTone.success
-                    : NoticeTone.neutral,
+                tone: _status.backupChecked ? NoticeTone.success : NoticeTone.neutral,
               ),
               const _SafetyPill('Secure chip'),
             ],
@@ -150,16 +152,12 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           if (online == true || airplane == false) ...[
             _ConnectionWarning(
-              headline: online == true
-                  ? 'This phone is online.'
-                  : 'Airplane mode is off.',
+              headline: online == true ? 'This phone is online.' : 'Airplane mode is off.',
               detail: switch ((online, wifi, airplane)) {
-                (true, true, true) =>
-                  'Wi-Fi is on. Turn off Wi-Fi to keep your vault offline.',
+                (true, true, true) => 'Wi-Fi is on. Turn off Wi-Fi to keep your vault offline.',
                 (true, true, _) => 'Wi-Fi is on. Turn on airplane mode to keep your vault offline.',
                 (true, _, true) => 'Airplane mode is on, but another connection is active, such as Bluetooth tethering or a cable. Turn it off to keep your vault offline.',
-                (true, _, _) =>
-                  'Turn on airplane mode to keep your vault offline.',
+                (true, _, _) => 'Turn on airplane mode to keep your vault offline.',
                 _ => 'Turn it on to keep your vault offline.',
               },
             ),
@@ -169,9 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
             margin: EdgeInsets.zero,
             color: SignerColors.ink,
             elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             clipBehavior: Clip.antiAlias,
             child: Stack(
               children: [
@@ -179,10 +175,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const Positioned(
                     top: -20,
                     right: -20,
-                    child: CustomPaint(
-                      size: Size.square(140),
-                      painter: _AccountPattern(),
-                    ),
+                    child: CustomPaint(size: Size.square(140), painter: _AccountPattern()),
                   ),
                 Padding(
                   padding: const EdgeInsets.all(20),
@@ -196,10 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             height: 7,
                             decoration: BoxDecoration(
                               color: offline ? SignerColors.gold : null,
-                              border: Border.all(
-                                color: SignerColors.gold,
-                                width: 1.5,
-                              ),
+                              border: Border.all(color: SignerColors.gold, width: 1.5),
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -235,10 +225,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       if (dark && offline) ...[
                         const SizedBox(height: 12),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: indicators,
-                        ),
+                        Align(alignment: Alignment.centerLeft, child: indicators),
                       ],
                     ],
                   ),
@@ -300,16 +287,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: InkWell(
                 onTap: _busy
                     ? null
-                    : () => Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => const AccountExportScreen(),
-                        ),
-                      ),
+                    : () =>
+                          Navigator.of(context)
+                              .push<void>(VaultRoute(builder: (_) => const AccountExportScreen())),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   child: Row(
                     children: [
                       _HomeIcon(
@@ -322,15 +304,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Connect Vizor',
-                              style: theme.textTheme.titleMedium,
-                            ),
+                            Text('Connect Vizor', style: theme.textTheme.titleMedium),
                             const SizedBox(height: 2),
-                            Text(
-                              'Show your account code',
-                              style: theme.textTheme.bodySmall,
-                            ),
+                            Text('Show your account code', style: theme.textTheme.bodySmall),
                           ],
                         ),
                       ),
@@ -356,10 +332,7 @@ class _ScanTileIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: SignerColors.gold,
-      borderRadius: BorderRadius.circular(4),
-    ),
+    decoration: BoxDecoration(color: SignerColors.gold, borderRadius: BorderRadius.circular(4)),
     child: const Padding(
       padding: EdgeInsets.all(13),
       child: CustomPaint(size: Size.square(26), painter: _ScanGlyph()),
@@ -404,11 +377,7 @@ class _ScanGlyph extends CustomPainter {
 }
 
 class _HomeIcon extends StatelessWidget {
-  const _HomeIcon({
-    required this.icon,
-    required this.background,
-    required this.foreground,
-  });
+  const _HomeIcon({required this.icon, required this.background, required this.foreground});
 
   final IconData icon;
   final Color background, foreground;
@@ -417,10 +386,7 @@ class _HomeIcon extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: 36,
     height: 36,
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(4),
-    ),
+    decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(4)),
     child: Icon(icon, color: foreground, size: 20),
   );
 }
@@ -460,11 +426,7 @@ class _ConnectionWarning extends StatelessWidget {
                         TextSpan(text: ' $detail'),
                       ],
                     ),
-                    style: TextStyle(
-                      color: foreground,
-                      fontSize: 13,
-                      height: 19 / 13,
-                    ),
+                    style: TextStyle(color: foreground, fontSize: 13, height: 19 / 13),
                   ),
                   const SizedBox(height: 10),
                   const OpenQuickSettings(filled: true),
@@ -502,12 +464,7 @@ class _SafetyPill extends StatelessWidget {
         dark ? const Color(0xFF5C4A17) : const Color(0xFFEED48A),
         Icons.info_outline,
       ),
-      _ => (
-        colors.surfaceContainerHighest,
-        colors.onSurfaceVariant,
-        null,
-        Icons.info_outline,
-      ),
+      _ => (colors.surfaceContainerHighest, colors.onSurfaceVariant, null, Icons.info_outline),
     };
     return Container(
       constraints: const BoxConstraints(minHeight: 32),
@@ -525,11 +482,7 @@ class _SafetyPill extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              style: TextStyle(
-                color: ink,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
+              style: TextStyle(color: ink, fontSize: 12, fontWeight: FontWeight.w500),
             ),
           ),
         ],
@@ -569,11 +522,7 @@ class RequestRejectedScreen extends StatelessWidget {
     header: Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        BackControl(
-          icon: Icons.close,
-          label: 'Close',
-          onPressed: () => Navigator.pop(context),
-        ),
+        BackControl(icon: Icons.close, label: 'Close', onPressed: () => Navigator.pop(context)),
         const SignerChip('Nothing signed'),
       ],
     ),
@@ -585,10 +534,7 @@ class RequestRejectedScreen extends StatelessWidget {
           child: const Text('Scan again'),
         ),
         const SizedBox(height: 10),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Back to home'),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to home')),
       ],
     ),
     children: [
@@ -603,19 +549,12 @@ class RequestRejectedScreen extends StatelessWidget {
                   : const Color(0xFFF7E2E0),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(
-              Icons.error_outline,
-              size: 28,
-              color: Theme.of(context).colorScheme.error,
-            ),
+            child: Icon(Icons.error_outline, size: 28, color: Theme.of(context).colorScheme.error),
           ),
         ),
       ),
       const SizedBox(height: 20),
-      Text(
-        "This code can't be signed.",
-        style: Theme.of(context).textTheme.displaySmall,
-      ),
+      Text("This code can't be signed.", style: Theme.of(context).textTheme.displaySmall),
       const SizedBox(height: 12),
       Text(
         'Zigner could not review this request. Nothing was signed and your funds are safe.',
@@ -655,10 +594,7 @@ class RequestRejectedScreen extends StatelessWidget {
           title: const Text('Technical details'),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           children: [
-            SelectableText(
-              reason,
-              style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
-            ),
+            SelectableText(reason, style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12)),
           ],
         ),
       ),

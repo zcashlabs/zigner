@@ -8,7 +8,12 @@ internal object BackupPolicy {
         }
     }
 
-    fun requireCanSave(verified: Boolean, debugSkipRequested: Boolean, buildType: String, debuggable: Boolean) {
+    fun requireCanSave(
+        verified: Boolean,
+        debugSkipRequested: Boolean,
+        buildType: String,
+        debuggable: Boolean,
+    ) {
         if (verified) return
         userCheck(debugSkipRequested) { "Confirm your offline backup before saving." }
         // Recheck at persistence, even if a skip was previously authorized.

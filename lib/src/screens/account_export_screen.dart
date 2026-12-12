@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
@@ -47,10 +47,7 @@ class _AccountExportScreenState extends State<AccountExportScreen> {
       children: [
         const Eyebrow('Last step · Connect'),
         const SizedBox(height: 8),
-        Text(
-          'Show this code to Vizor.',
-          style: Theme.of(context).textTheme.displaySmall,
-        ),
+        Text('Show this code to Vizor.', style: Theme.of(context).textTheme.displaySmall),
         const SizedBox(height: 12),
         Text(
           'In Vizor on your computer, choose Add account → Air-gapped signer and point its camera here.',
@@ -79,10 +76,7 @@ class _AccountExportScreenState extends State<AccountExportScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (snapshot.hasError) ...[
-                  QuietNotice(
-                    vaultErrorMessage(snapshot.error!),
-                    tone: NoticeTone.danger,
-                  ),
+                  QuietNotice(vaultErrorMessage(snapshot.error!), tone: NoticeTone.danger),
                   const SizedBox(height: 12),
                 ],
                 OutlinedButton(
@@ -92,9 +86,7 @@ class _AccountExportScreenState extends State<AccountExportScreen> {
                       _parts = parts;
                     });
                   },
-                  child: Text(
-                    snapshot.hasError ? 'Try again' : 'Show account code',
-                  ),
+                  child: Text(snapshot.hasError ? 'Try again' : 'Show account code'),
                 ),
               ],
             );

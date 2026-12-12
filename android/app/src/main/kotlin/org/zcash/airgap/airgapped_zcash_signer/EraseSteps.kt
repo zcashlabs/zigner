@@ -1,18 +1,17 @@
 package org.zcash.airgap.airgapped_zcash_signer
 
-/**
- * Erasing runs every step in order, each on its own, so one failure cannot
- * skip the rest. It fails only if a required step failed: destroying the
- * vault key or deleting the vault file.
- */
+/** The authorized erase remains pending until every deletion has succeeded. */
 internal object EraseSteps {
-    class Step(val required: Boolean, val action: () -> Any?)
-
-    fun run(steps: List<Step>) {
+    fun run(vararg steps: () -> Unit, finish: () -> Unit) {
         var failed = false
         for (step in steps) {
-            try { step.action() } catch (_: Throwable) { if (step.required) failed = true }
+            try {
+                step()
+            } catch (_: Exception) {
+                failed = true
+            }
         }
         userCheck(!failed) { "Zigner could not finish erasing this signer. Try again." }
+        finish()
     }
 }

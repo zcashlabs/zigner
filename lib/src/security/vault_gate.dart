@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart' as vizor;
 import '../screens/home_screen.dart';
 import '../screens/provision_screen.dart';
+import '../screens/settings_screen.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/vault_illustration.dart';
 import 'seed_vault.dart';
@@ -27,7 +28,10 @@ class VaultGate extends StatefulWidget {
 }
 
 class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
-  Future<VaultStatus> _status = const SeedVault().status();
+  Future<VaultStatus> _status = _readStatus();
+
+  // A lifecycle transition can supersede this future before Flutter builds its listener.
+  static Future<VaultStatus> _readStatus() => const SeedVault().status()..ignore();
   bool _unlocked = false;
 
   /// What the last unlock reported: whether this session labels change.
@@ -55,7 +59,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && _needsRetryOnResume) {
       _refresh();
     }
-    if (state == AppLifecycleState.paused && _unlocked) {
+    if ((state == AppLifecycleState.paused || state == AppLifecycleState.detached) && _unlocked) {
       if (SeedVault.authenticationInProgress) {
         // A system credential Activity may pause Flutter. Keep its route until
         // it completes, but don't retain the session if that unlock is cancelled.
@@ -76,23 +80,28 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
   /// whether or not Flutter saw the app pause.
   void _interrupted() {
     _backgroundDuringAuthentication = false;
-    _lock();
+    if (SeedVault.needsStatusReconciliation && !_unlocked) {
+      _erased();
+    } else {
+      _lock();
+    }
   }
 
   void _lock() {
-    // First and unconditionally: the keys go even if the UI is already locked.
+    SeedVault.endSession();
     wipeReviewSession();
     if (!mounted || !_unlocked) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
-    setState(() => _unlocked = false);
+    _refresh();
   }
 
   void _refresh({bool provisioned = false}) => setState(() {
     _unlocked = provisioned;
     _sessionDetection = null;
-    _status = const SeedVault().status();
+    _status = _readStatus();
   });
   void _erased() {
+    SeedVault.endSession();
     wipeReviewSession();
     Navigator.of(context).popUntil((r) => r.isFirst);
     _refresh();
@@ -105,20 +114,18 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
       if (snapshot.hasError) {
         return SignerPage(
           title: 'Couldn’t open the vault.',
-          footer: FilledButton(
-            onPressed: _refresh,
-            child: const Text('Try again'),
-          ),
-          children: [
-            QuietNotice(vaultErrorMessage(snapshot.error!), warning: true),
-          ],
+          footer: FilledButton(onPressed: _refresh, child: const Text('Try again')),
+          children: [QuietNotice(vaultErrorMessage(snapshot.error!), warning: true)],
         );
       }
       final status = snapshot.data;
-      if (status == null) {
+      if (status == null || snapshot.connectionState == ConnectionState.waiting) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
       _needsRetryOnResume = !status.ready;
+      if (status.erasePending) {
+        return EraseSignerScreen(onErased: _erased, pending: true);
+      }
       if (status.hasSigner && status.ready) {
         if (!_unlocked) {
           return UnlockScreen(
@@ -191,17 +198,8 @@ class _UnlockScreenState extends State<UnlockScreen> {
           label: Text(_busy ? 'Waiting for Android…' : 'Unlock'),
         ),
         children: [
-          SizedBox(
-            height: (MediaQuery.sizeOf(context).height * .24).clamp(
-              60.0,
-              200.0,
-            ),
-          ),
-          const VaultIllustration(
-            VaultIllustrationKind.lock,
-            width: 260,
-            height: 160,
-          ),
+          SizedBox(height: (MediaQuery.sizeOf(context).height * .24).clamp(60.0, 200.0)),
+          const VaultIllustration(VaultIllustrationKind.lock, width: 260, height: 160),
           const SizedBox(height: 18),
           Text(
             'Zigner is locked.',
@@ -232,9 +230,11 @@ class PrivacyShield extends StatefulWidget {
   State<PrivacyShield> createState() => _PrivacyShieldState();
 }
 
-class _PrivacyShieldState extends State<PrivacyShield>
-    with WidgetsBindingObserver {
-  bool _hidden = false;
+class _PrivacyShieldState extends State<PrivacyShield> with WidgetsBindingObserver {
+  late bool _hidden = switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed => false,
+    _ => true,
+  };
   @override
   void initState() {
     super.initState();
@@ -256,7 +256,10 @@ class _PrivacyShieldState extends State<PrivacyShield>
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      Offstage(offstage: _hidden, child: widget.child),
+      Offstage(
+        offstage: _hidden,
+        child: TickerMode(enabled: !_hidden, child: widget.child),
+      ),
       if (_hidden)
         ColoredBox(
           color: Theme.of(context).scaffoldBackgroundColor,

@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
 import '../widgets/connection_status.dart';
@@ -49,8 +50,7 @@ class ProvisionScreen extends StatefulWidget {
   State<ProvisionScreen> createState() => _ProvisionScreenState();
 }
 
-class _ProvisionScreenState extends State<ProvisionScreen>
-    with WidgetsBindingObserver {
+class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingObserver {
   static const _vault = SeedVault();
   final _words = List.generate(24, (_) => TextEditingController());
   final _wordFocus = List.generate(24, (_) => FocusNode());
@@ -58,12 +58,9 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   int? _activeWord;
   List<String> _wordList = const [];
 
-  String get _phrase =>
-      _words.take(_wordCount).map((word) => word.text.trim()).join(' ');
-  int get _filledWordCount => _words
-      .take(_wordCount)
-      .where((word) => word.text.trim().isNotEmpty)
-      .length;
+  String get _phrase => _words.take(_wordCount).map((word) => word.text.trim()).join(' ');
+  int get _filledWordCount =>
+      _words.take(_wordCount).where((word) => word.text.trim().isNotEmpty).length;
   int get _recognizedWordCount => _wordList.isEmpty
       ? _filledWordCount
       : _words
@@ -73,18 +70,14 @@ class _ProvisionScreenState extends State<ProvisionScreen>
 
   final _passphrase = TextEditingController();
   final _passphraseConfirmation = TextEditingController();
-  late _SetupStep _step = widget.status.introSeen
-      ? _SetupStep.safety
-      : _SetupStep.welcome;
+  late _SetupStep _step = widget.status.introSeen ? _SetupStep.safety : _SetupStep.welcome;
   RecoveryDraft? _draft;
   PhraseInspection? _inspection;
   Future<void>? _inspectionPending;
   Timer? _debounce;
-  bool _busy = false,
-      _revealed = false,
-      _usePassphrase = false,
-      _verified = false;
+  bool _busy = false, _revealed = false, _usePassphrase = false, _verified = false;
   int _epoch = 0;
+  String? _actualProtection;
   String? _error;
 
   @override
@@ -100,9 +93,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   }
 
   Future<void> _loadWordList() async {
-    final source = await rootBundle.loadString(
-      'android/app/src/main/res/raw/bip39_english.txt',
-    );
+    final source = await rootBundle.loadString('android/app/src/main/res/raw/bip39_english.txt');
     if (mounted) {
       setState(() => _wordList = source.trim().split(RegExp(r'\s+')));
     }
@@ -110,13 +101,11 @@ class _ProvisionScreenState extends State<ProvisionScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final leaving =
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached;
+    final leaving = state == AppLifecycleState.paused || state == AppLifecycleState.detached;
     if (leaving && _step == _SetupStep.detect && !_busy) {
       // The signer is saved, but Android drops the pending keys when Zigner
       // leaves. Finish setup; the first review offers the repair.
-      setState(() => _step = _SetupStep.ready);
+      widget.onRetry();
       return;
     }
     if (leaving &&
@@ -145,6 +134,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     if (mounted) {
       setState(() {
         _draft = null;
+        _actualProtection = null;
         _inspection = null;
         _step = next;
         _error = null;
@@ -155,16 +145,28 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     }
   }
 
-  void _go(_SetupStep step) => setState(() {
-    _step = step;
-    _error = null;
-  });
+  void _go(_SetupStep step) {
+    setState(() {
+      _step = step;
+      _error = null;
+    });
+    if (step == _SetupStep.ready) {
+      final navigator = Navigator.of(context);
+      widget.onProvisioned();
+      unawaited(
+        navigator.push<void>(
+          VaultRoute(
+            builder: (context) => AccountExportScreen(onDone: () => Navigator.pop(context)),
+          ),
+        ),
+      );
+    }
+  }
+
   void _phraseChanged() {
     _debounce?.cancel();
     if (mounted) setState(() => _inspection = null);
-    if (_step == _SetupStep.import &&
-        !_busy &&
-        _filledWordCount == _wordCount) {
+    if (_step == _SetupStep.import && !_busy && _filledWordCount == _wordCount) {
       _debounce = Timer(const Duration(milliseconds: 250), () {
         _inspectionPending ??= _inspect();
       });
@@ -176,10 +178,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     final epoch = _epoch;
     try {
       final info = await _vault.inspectPhrase(text);
-      if (mounted &&
-          text == _phrase &&
-          epoch == _epoch &&
-          _step == _SetupStep.import) {
+      if (mounted && text == _phrase && epoch == _epoch && _step == _SetupStep.import) {
         setState(() {
           _inspection = info;
           _error = null;
@@ -197,10 +196,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     }
   }
 
-  Future<void> _run(
-    Future<void> Function() operation, {
-    bool authenticating = false,
-  }) async {
+  Future<void> _run(Future<void> Function() operation, {bool authenticating = false}) async {
     if (_busy) return;
     final epoch = _epoch;
     _debounce?.cancel();
@@ -223,8 +219,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
 
   bool _validPassphrase() {
     if (_usePassphrase &&
-        (_passphrase.text.isEmpty ||
-            _passphrase.text != _passphraseConfirmation.text)) {
+        (_passphrase.text.isEmpty || _passphrase.text != _passphraseConfirmation.text)) {
       setState(
         () => _error = 'Enter the same extra passphrase in both fields, or turn this option off.',
       );
@@ -242,11 +237,10 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     if (!_validPassphrase()) return;
     final epoch = _epoch;
     await _run(() async {
-      final draft = await _vault.generate(
-        passphrase: _usePassphrase ? _passphrase.text : '',
-      );
-      _clearInputs();
+      final draft = await _vault.generate(passphrase: _usePassphrase ? _passphrase.text : '');
       if (!mounted || epoch != _epoch) return;
+      _clearInputs();
+      _actualProtection = draft.protection;
       setState(() {
         _draft = draft;
         _step = _SetupStep.words;
@@ -259,17 +253,21 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     if (!_validPassphrase()) return;
     final epoch = _epoch;
     await _run(() async {
-      await _vault.prepareImport(
+      final protection = await _vault.prepareImportWithProtection(
         _phrase,
         passphrase: _usePassphrase ? _passphrase.text : '',
       );
+      if (!mounted || epoch != _epoch) return;
       _clearInputs();
-      if (mounted && epoch == _epoch) _go(_SetupStep.found);
+      _actualProtection = protection;
+      _go(_SetupStep.found);
     });
   }
 
   Future<void> _save() => _run(() async {
-    final pending = await _vault.save();
+    final saved = await _vault.saveWithProtection();
+    if (!mounted) return;
+    final pending = saved.pending;
     _draft = null;
     _clearInputs();
     if (mounted) _go(pending ? _SetupStep.detect : _SetupStep.ready);
@@ -341,34 +339,23 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     super.dispose();
   }
 
-  Widget _primary(String text, VoidCallback? action, {IconData? icon}) =>
-      FilledButton(
-        onPressed: _busy ? null : action,
-        child: _busy
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon, size: 21),
-                    const SizedBox(width: 10),
-                  ],
-                  Flexible(child: Text(text)),
-                ],
-              ),
-      );
+  Widget _primary(String text, VoidCallback? action, {IconData? icon}) => FilledButton(
+    onPressed: _busy ? null : action,
+    child: _busy
+        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+        : Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[Icon(icon, size: 21), const SizedBox(width: 10)],
+              Flexible(child: Text(text)),
+            ],
+          ),
+  );
   Widget _actions(List<Widget> children) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (_error != null) ...[
-        QuietNotice(_error!, warning: true),
-        const SizedBox(height: 12),
-      ],
+      if (_error != null) ...[QuietNotice(_error!, warning: true), const SizedBox(height: 12)],
       ...children,
     ],
   );
@@ -395,17 +382,11 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             ),
           TextButton(
             onPressed: _busy ? null : widget.onRetry,
-            child: Text(
-              needsScreenLock ? "I've done it — check again" : 'Check again',
-            ),
+            child: Text(needsScreenLock ? "I've done it — check again" : 'Check again'),
           ),
         ]),
         children: [
-          const VaultIllustration(
-            VaultIllustrationKind.lock,
-            width: 140,
-            height: 100,
-          ),
+          const VaultIllustration(VaultIllustrationKind.lock, width: 140, height: 100),
           const Eyebrow('One thing first'),
           const SizedBox(height: 8),
           Text(
@@ -462,7 +443,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       );
     }
     if (_step == _SetupStep.ready) {
-      return AccountExportScreen(onDone: widget.onProvisioned);
+      return const SizedBox.shrink();
     }
     final progress = switch (_step) {
       _SetupStep.tips => 1,
@@ -481,11 +462,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _SetupStep.protect => 'Step 4 of 4 · Protect',
       _ => null,
     };
-    final restoring = {
-      _SetupStep.import,
-      _SetupStep.passphrase,
-      _SetupStep.found,
-    }.contains(_step);
+    final restoring = {_SetupStep.import, _SetupStep.passphrase, _SetupStep.found}.contains(_step);
     final backupGood = _step == _SetupStep.verify && _verified;
     final (title, description) = switch (_step) {
       _SetupStep.welcome => (
@@ -566,10 +543,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                   switch (_step) {
                     _SetupStep.import => Text(
                       '$_recognizedWordCount of $_wordCount words',
-                      style: const TextStyle(
-                        fontFamily: 'GeistMono',
-                        fontSize: 12,
-                      ),
+                      style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
                     ),
                     _SetupStep.passphrase => SignerChip(
                       '$_wordCount words OK',
@@ -584,31 +558,17 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             : (_step == _SetupStep.welcome || _step == _SetupStep.detect)
             ? _brand()
             : null,
-        onBack: _step == _SetupStep.safety || _step == _SetupStep.detect
-            ? null
-            : _back,
-        title: stepLabel == null && !backupGood && !restoring && !introTile
-            ? title
-            : null,
-        description:
-            stepLabel == null && !backupGood && !restoring && !introTile
+        onBack: _step == _SetupStep.safety || _step == _SetupStep.detect ? null : _back,
+        title: stepLabel == null && !backupGood && !restoring && !introTile ? title : null,
+        description: stepLabel == null && !backupGood && !restoring && !introTile
             ? description
             : null,
         footer: _actions(_footer()),
         children: [
           if (_step == _SetupStep.protect)
-            const VaultIllustration(
-              VaultIllustrationKind.lock,
-              width: 140,
-              height: 100,
-            ),
+            const VaultIllustration(VaultIllustrationKind.lock, width: 140, height: 100),
           if (backupGood) ...[
-            SizedBox(
-              height: (MediaQuery.sizeOf(context).height * .27).clamp(
-                80.0,
-                230.0,
-              ),
-            ),
+            SizedBox(height: (MediaQuery.sizeOf(context).height * .27).clamp(80.0, 230.0)),
             const VaultIllustration(VaultIllustrationKind.seal, height: 160),
             Text(
               title,
@@ -677,11 +637,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       switch (_step) {
         _SetupStep.welcome => Padding(
           padding: EdgeInsets.only(top: spacious ? 120 : 8),
-          child: _introArt(
-            'air-gap',
-            height: spacious ? 282 : 184,
-            paperSurface: true,
-          ),
+          child: _introArt('air-gap', height: spacious ? 282 : 184, paperSurface: true),
         ),
         _SetupStep.howItWorks => Padding(
           padding: EdgeInsets.only(top: spacious ? 84 : 12),
@@ -737,32 +693,19 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     ];
   }
 
-  Widget _introArt(
-    String name, {
-    required double height,
-    bool paperSurface = false,
-  }) => SignerCard(
+  Widget _introArt(String name, {required double height, bool paperSurface = false}) => SignerCard(
     padding: EdgeInsets.zero,
     child: ColoredBox(
-      color: paperSurface
-          ? Colors.white
-          : Theme.of(context).colorScheme.surface,
+      color: paperSurface ? Colors.white : Theme.of(context).colorScheme.surface,
       child: SizedBox(
         height: height,
-        child: Center(
-          child: Image.asset(
-            'assets/illustrations/$name.png',
-            fit: BoxFit.contain,
-          ),
-        ),
+        child: Center(child: Image.asset('assets/illustrations/$name.png', fit: BoxFit.contain)),
       ),
     ),
   );
 
   List<Widget> _contents() => switch (_step) {
-    _SetupStep.welcome ||
-    _SetupStep.howItWorks ||
-    _SetupStep.recoveryIntro => const [],
+    _SetupStep.welcome || _SetupStep.howItWorks || _SetupStep.recoveryIntro => const [],
     _SetupStep.safety => [
       DeviceConnections(
         builder: (context, airplane, online, wifi) => Column(
@@ -781,8 +724,9 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                   const Divider(height: 1),
                   InfoRow(
                     icon: Icons.memory_outlined,
-                    title: 'Secure chip available',
-                    detail: 'The phone’s hardware protects the key that encrypts your wallet.',
+                    title: widget.status.protectionLabel,
+                    detail:
+                        'Available hardware protection. Zigner checks the wallet key separately.',
                     color: Theme.of(context).colorScheme.tertiary,
                   ),
                   const Divider(height: 1),
@@ -831,9 +775,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         () => _go(_SetupStep.import),
       ),
       const SizedBox(height: 20),
-      const QuietNotice(
-        'Not sure? Create a new wallet. You can always restore an old one later.',
-      ),
+      const QuietNotice('Not sure? Create a new wallet. You can always restore an old one later.'),
     ],
     _SetupStep.tips => [
       const SignerCard(
@@ -939,9 +881,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
           padding: EdgeInsets.zero,
           child: ListTile(
             leading: Icon(
-              _usePassphrase == value
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
+              _usePassphrase == value ? Icons.radio_button_checked : Icons.radio_button_unchecked,
             ),
             title: Text(title),
             subtitle: Text(detail),
@@ -960,11 +900,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       if (_usePassphrase) ...[
         _secretField(_passphrase, 'Extra passphrase', obscure: true),
         const SizedBox(height: 10),
-        _secretField(
-          _passphraseConfirmation,
-          'Confirm extra passphrase',
-          obscure: true,
-        ),
+        _secretField(_passphraseConfirmation, 'Confirm extra passphrase', obscure: true),
         const SizedBox(height: 12),
       ],
       const QuietNotice(
@@ -987,8 +923,10 @@ class _ProvisionScreenState extends State<ProvisionScreen>
           children: [
             InfoRow(
               icon: Icons.security_outlined,
-              title: 'Protected by the secure chip',
-              detail: widget.status.protectionLabel,
+              title: 'Signer key protection',
+              detail: _actualProtection == null
+                  ? 'Protection will be verified'
+                  : VaultStatus.labelForProtection(_actualProtection),
             ),
             const InfoRow(
               icon: Icons.lock_outline,
@@ -1012,11 +950,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     _SetupStep.detect => [
       const Padding(
         padding: EdgeInsets.all(20),
-        child: Icon(
-          Icons.call_split_rounded,
-          color: SignerColors.mint,
-          size: 72,
-        ),
+        child: Icon(Icons.call_split_rounded, color: SignerColors.mint, size: 72),
       ),
       const SignerCard(
         child: Column(
@@ -1024,8 +958,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             InfoRow(
               icon: Icons.check_circle_outline_rounded,
               title: 'Your signer is saved',
-              detail:
-                  'This step only adds change detection. Nothing is signed.',
+              detail: 'This step only adds change detection. Nothing is signed.',
             ),
             InfoRow(
               icon: Icons.visibility_outlined,
@@ -1041,24 +974,15 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   List<Widget> _footer() => switch (_step) {
     _SetupStep.welcome => [
       _primary('Next', () => _go(_SetupStep.howItWorks)),
-      TextButton(
-        onPressed: _busy ? null : _finishIntro,
-        child: const Text('Skip intro'),
-      ),
+      TextButton(onPressed: _busy ? null : _finishIntro, child: const Text('Skip intro')),
     ],
     _SetupStep.howItWorks => [
       _primary('Next', () => _go(_SetupStep.recoveryIntro)),
-      TextButton(
-        onPressed: _busy ? null : _finishIntro,
-        child: const Text('Skip intro'),
-      ),
+      TextButton(onPressed: _busy ? null : _finishIntro, child: const Text('Skip intro')),
     ],
     _SetupStep.recoveryIntro => [
       _primary('Set up Zigner', _finishIntro),
-      TextButton(
-        onPressed: _busy ? null : _finishIntro,
-        child: const Text('Skip intro'),
-      ),
+      TextButton(onPressed: _busy ? null : _finishIntro, child: const Text('Skip intro')),
     ],
     _SetupStep.safety => [_primary('Continue', () => _go(_SetupStep.choose))],
     _SetupStep.choose => [],
@@ -1118,9 +1042,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             ],
     _SetupStep.import => [
       _primary(
-        _inspection?.valid == true
-            ? 'Continue'
-            : 'Continue after all $_wordCount words',
+        _inspection?.valid == true ? 'Continue' : 'Continue after all $_wordCount words',
         _inspection?.valid == true ? () => _go(_SetupStep.passphrase) : null,
       ),
     ],
@@ -1133,18 +1055,10 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       ),
     ],
     _SetupStep.protect => [
-      _primary(
-        'Lock with fingerprint or PIN',
-        _save,
-        icon: Icons.fingerprint_rounded,
-      ),
+      _primary('Lock with fingerprint or PIN', _save, icon: Icons.fingerprint_rounded),
     ],
     _SetupStep.detect => [
-      _primary(
-        'Unlock to finish',
-        _sealViewKeys,
-        icon: Icons.fingerprint_rounded,
-      ),
+      _primary('Unlock to finish', _sealViewKeys, icon: Icons.fingerprint_rounded),
     ],
     _SetupStep.ready => const [],
   };
@@ -1162,9 +1076,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       color: recommended ? SignerColors.ink : colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: BorderSide(
-          color: recommended ? SignerColors.ink : colors.outline,
-        ),
+        side: BorderSide(color: recommended ? SignerColors.ink : colors.outline),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1179,9 +1091,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                 children: [
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      color: recommended
-                          ? SignerColors.gold
-                          : colors.surfaceContainerHighest,
+                      color: recommended ? SignerColors.gold : colors.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Padding(
@@ -1210,19 +1120,12 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                 ],
               ),
               const SizedBox(height: 14),
-              Text(
-                title,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  color: foreground,
-                ),
-              ),
+              Text(title, style: theme.textTheme.headlineSmall?.copyWith(color: foreground)),
               const SizedBox(height: 8),
               Text(
                 detail,
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: recommended
-                      ? const Color(0xFFD9D6CF)
-                      : colors.onSurfaceVariant,
+                  color: recommended ? const Color(0xFFD9D6CF) : colors.onSurfaceVariant,
                 ),
               ),
             ],
@@ -1236,14 +1139,8 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     children: [
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text(
-          'Add an extra passphrase',
-          style: const TextStyle(fontSize: 15),
-        ),
-        subtitle: const Text(
-          'Optional · advanced',
-          style: TextStyle(fontSize: 12),
-        ),
+        title: Text('Add an extra passphrase', style: const TextStyle(fontSize: 15)),
+        subtitle: const Text('Optional · advanced', style: TextStyle(fontSize: 12)),
         value: _usePassphrase,
         onChanged: _busy
             ? null
@@ -1257,11 +1154,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         const SizedBox(height: 12),
         _secretField(_passphrase, 'Extra passphrase', obscure: true),
         const SizedBox(height: 12),
-        _secretField(
-          _passphraseConfirmation,
-          'Confirm extra passphrase',
-          obscure: true,
-        ),
+        _secretField(_passphraseConfirmation, 'Confirm extra passphrase', obscure: true),
         const SizedBox(height: 16),
         const QuietNotice(
           'Every passphrase opens a different signer. There’s no wrong-passphrase warning or reset. Back it up separately from your words.',
@@ -1275,18 +1168,14 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     final prefix = index == null ? '' : _words[index].text.trim().toLowerCase();
     final suggestions = prefix.isEmpty
         ? const <String>[]
-        : _wordList
-              .where((word) => word != prefix && word.startsWith(prefix))
-              .take(5);
+        : _wordList.where((word) => word != prefix && word.startsWith(prefix)).take(5);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
             final theme = Theme.of(context);
-            final columns = MediaQuery.textScalerOf(context).scale(12) > 15
-                ? 3
-                : 5;
+            final columns = MediaQuery.textScalerOf(context).scale(12) > 15 ? 3 : 5;
             final width = (constraints.maxWidth - (columns - 1) * 6) / columns;
             return Wrap(
               spacing: 6,
@@ -1307,10 +1196,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                           foregroundColor: _wordCount == count
                               ? theme.colorScheme.onPrimary
                               : theme.colorScheme.onSurface,
-                          textStyle: const TextStyle(
-                            fontFamily: 'Geist',
-                            fontSize: 12,
-                          ),
+                          textStyle: const TextStyle(fontFamily: 'Geist', fontSize: 12),
                         ),
                         onPressed: _busy
                             ? null
@@ -1325,10 +1211,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                                 });
                                 _phraseChanged();
                               },
-                        child: Text(
-                          '$count words',
-                          textAlign: TextAlign.center,
-                        ),
+                        child: Text('$count words', textAlign: TextAlign.center),
                       ),
                     ),
                   ),
@@ -1350,8 +1233,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (var i = 0; i < _wordCount; i++)
-                  SizedBox(width: width, child: _wordField(i)),
+                for (var i = 0; i < _wordCount; i++) SizedBox(width: width, child: _wordField(i)),
               ],
             );
           },
@@ -1363,10 +1245,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
             children: [
               for (final word in suggestions)
                 ActionChip(
-                  label: Text(
-                    word,
-                    style: const TextStyle(fontFamily: 'GeistMono'),
-                  ),
+                  label: Text(word, style: const TextStyle(fontFamily: 'GeistMono')),
                   onPressed: _busy
                       ? null
                       : () {
@@ -1381,9 +1260,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         if (_inspection case final inspection?) ...[
           const SizedBox(height: 12),
           QuietNotice(
-            inspection.valid
-                ? 'Checksum looks right'
-                : 'Check each word and its position.',
+            inspection.valid ? 'Checksum looks right' : 'Check each word and its position.',
             tone: inspection.valid ? NoticeTone.success : NoticeTone.danger,
           ),
         ],
@@ -1406,9 +1283,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       controller: _words[index],
       focusNode: _wordFocus[index],
       enabled: !_busy,
-      textInputAction: index + 1 < _wordCount
-          ? TextInputAction.next
-          : TextInputAction.done,
+      textInputAction: index + 1 < _wordCount ? TextInputAction.next : TextInputAction.done,
       onChanged: (_) => _phraseChanged(),
       onSubmitted: (_) => _nextWord(index),
       autocorrect: false,
@@ -1426,10 +1301,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         fillColor: _words[index].text.isEmpty && _activeWord != index
             ? Theme.of(context).colorScheme.surfaceContainerHighest
             : Theme.of(context).colorScheme.surface,
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 26,
-          minHeight: 44,
-        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 26, minHeight: 44),
         prefixIcon: Center(
           widthFactor: 1,
           child: Text(
@@ -1443,32 +1315,25 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     ),
   );
 
-  Widget _secretField(
-    TextEditingController controller,
-    String label, {
-    bool obscure = false,
-  }) => TextField(
-    controller: controller,
-    enabled: !_busy,
-    obscureText: obscure,
-    autocorrect: false,
-    enableSuggestions: false,
-    enableIMEPersonalizedLearning: false,
-    autofillHints: null,
-    enableInteractiveSelection: false,
-    smartDashesType: SmartDashesType.disabled,
-    smartQuotesType: SmartQuotesType.disabled,
-    keyboardType: TextInputType.visiblePassword,
-    textCapitalization: TextCapitalization.none,
-    maxLength: 256,
-    style: const TextStyle(fontFamily: 'GeistMono', fontSize: 14, height: 1.8),
-    inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
-    decoration: InputDecoration(
-      labelText: label,
-      alignLabelWithHint: true,
-      counterText: '',
-    ),
-  );
+  Widget _secretField(TextEditingController controller, String label, {bool obscure = false}) =>
+      TextField(
+        controller: controller,
+        enabled: !_busy,
+        obscureText: obscure,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        autofillHints: null,
+        enableInteractiveSelection: false,
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
+        keyboardType: TextInputType.visiblePassword,
+        textCapitalization: TextCapitalization.none,
+        maxLength: 256,
+        style: const TextStyle(fontFamily: 'GeistMono', fontSize: 14, height: 1.8),
+        inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
+        decoration: InputDecoration(labelText: label, alignLabelWithHint: true, counterText: ''),
+      );
 }
 
 class _IntroStep extends StatelessWidget {
@@ -1492,10 +1357,7 @@ class _IntroStep extends StatelessWidget {
         children: [
           SizedBox.square(
             dimension: 56,
-            child: SignerCard(
-              padding: EdgeInsets.zero,
-              child: Icon(icon, size: 25),
-            ),
+            child: SignerCard(padding: EdgeInsets.zero, child: Icon(icon, size: 25)),
           ),
           const SizedBox(width: 16),
           Expanded(

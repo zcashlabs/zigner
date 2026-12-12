@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SignerAppearance extends InheritedWidget {
   const SignerAppearance({
@@ -29,21 +29,17 @@ abstract final class SignerColors {
 }
 
 abstract final class ZignerTheme {
-  static ButtonStyle get goldButton => FilledButton.styleFrom(
-    backgroundColor: SignerColors.gold,
-    foregroundColor: SignerColors.ink,
+  static ButtonStyle get goldButton =>
+      FilledButton.styleFrom(backgroundColor: SignerColors.gold, foregroundColor: SignerColors.ink);
+
+  static ButtonStyle dangerButton(BuildContext context) => FilledButton.styleFrom(
+    backgroundColor: Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFC9433F)
+        : SignerColors.danger,
+    foregroundColor: Colors.white,
   );
 
-  static ButtonStyle dangerButton(BuildContext context) =>
-      FilledButton.styleFrom(
-        backgroundColor: Theme.of(context).brightness == Brightness.dark
-            ? const Color(0xFFC9433F)
-            : SignerColors.danger,
-        foregroundColor: Colors.white,
-      );
-
-  static Color goldWell(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
+  static Color goldWell(BuildContext context) => Theme.of(context).brightness == Brightness.dark
       ? const Color(0xFF3A2E10)
       : const Color(0xFFFBEFC8);
 
@@ -58,22 +54,19 @@ abstract final class ZignerTheme {
     final border = dark ? const Color(0xFF4A4648) : const Color(0xFFC9C5BB);
     final muted = dark ? const Color(0xFFA39E97) : const Color(0xFF686566);
     final error = dark ? const Color(0xFFF2807B) : SignerColors.danger;
-    final scheme = ColorScheme.fromSeed(seedColor: ink, brightness: brightness)
-        .copyWith(
-          primary: ink,
-          onPrimary: dark ? paper : Colors.white,
-          surface: card,
-          surfaceContainerHighest: well,
-          onSurface: ink,
-          onSurfaceVariant: muted,
-          outline: line,
-          outlineVariant: line,
-          tertiary: dark ? const Color(0xFF6FCB98) : const Color(0xFF1E6A44),
-          error: error,
-        );
-    final corners = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(4),
+    final scheme = ColorScheme.fromSeed(seedColor: ink, brightness: brightness).copyWith(
+      primary: ink,
+      onPrimary: dark ? paper : Colors.white,
+      surface: card,
+      surfaceContainerHighest: well,
+      onSurface: ink,
+      onSurfaceVariant: muted,
+      outline: line,
+      outlineVariant: line,
+      tertiary: dark ? const Color(0xFF6FCB98) : const Color(0xFF1E6A44),
+      error: error,
     );
+    final corners = RoundedRectangleBorder(borderRadius: BorderRadius.circular(4));
     final base = ThemeData(colorScheme: scheme, fontFamily: 'Geist');
     return base.copyWith(
       scaffoldBackgroundColor: paper,
@@ -124,24 +117,9 @@ abstract final class ZignerTheme {
           fontWeight: FontWeight.w500,
           color: ink,
         ),
-        bodyLarge: TextStyle(
-          fontFamily: 'Geist',
-          fontSize: 15,
-          height: 23 / 15,
-          color: secondary,
-        ),
-        bodySmall: TextStyle(
-          fontFamily: 'Geist',
-          fontSize: 13,
-          height: 19 / 13,
-          color: muted,
-        ),
-        bodyMedium: TextStyle(
-          fontFamily: 'Geist',
-          fontSize: 14,
-          height: 1.45,
-          color: ink,
-        ),
+        bodyLarge: TextStyle(fontFamily: 'Geist', fontSize: 15, height: 23 / 15, color: secondary),
+        bodySmall: TextStyle(fontFamily: 'Geist', fontSize: 13, height: 19 / 13, color: muted),
+        bodyMedium: TextStyle(fontFamily: 'Geist', fontSize: 14, height: 1.45, color: ink),
       ),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
@@ -188,18 +166,12 @@ class SignerBackground extends StatelessWidget {
   const SignerBackground({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).scaffoldBackgroundColor,
-    child: child,
-  );
+  Widget build(BuildContext context) =>
+      ColoredBox(color: Theme.of(context).scaffoldBackgroundColor, child: child);
 }
 
 class SignerCard extends StatelessWidget {
-  const SignerCard({
-    super.key,
-    required this.child,
-    this.padding = const EdgeInsets.all(20),
-  });
+  const SignerCard({super.key, required this.child, this.padding = const EdgeInsets.all(20)});
   final Widget child;
   final EdgeInsetsGeometry padding;
   @override
@@ -263,29 +235,19 @@ class SignerPage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (title != null)
-                        Text(
-                          title!,
-                          style: Theme.of(context).textTheme.displaySmall,
-                        ),
+                        Text(title!, style: Theme.of(context).textTheme.displaySmall),
                       if (description != null) ...[
                         const SizedBox(height: 14),
-                        Text(
-                          description!,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
+                        Text(description!, style: Theme.of(context).textTheme.bodyLarge),
                       ],
-                      if (title != null || description != null)
-                        const SizedBox(height: 20),
+                      if (title != null || description != null) const SizedBox(height: 20),
                       ...children,
                     ],
                   ),
                 ),
               ),
               if (footer != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 28),
-                  child: footer!,
-                ),
+                Padding(padding: const EdgeInsets.fromLTRB(24, 16, 24, 28), child: footer!),
             ],
           ),
         ),
@@ -361,12 +323,7 @@ class SignerChip extends StatelessWidget {
         dark ? const Color(0xFF5C4A17) : const Color(0xFFEED48A),
         SignerColors.gold,
       ),
-      NoticeTone.danger => (
-        colors.surface,
-        colors.error,
-        colors.outline,
-        colors.error,
-      ),
+      NoticeTone.danger => (colors.surface, colors.error, colors.outline, colors.error),
       NoticeTone.success => (
         dark ? const Color(0xFF16291F) : const Color(0xFFE2EFE6),
         colors.tertiary,
@@ -392,12 +349,7 @@ class SignerChip extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             label.toUpperCase(),
-            style: TextStyle(
-              color: ink,
-              fontFamily: 'GeistMono',
-              fontSize: 11,
-              letterSpacing: .66,
-            ),
+            style: TextStyle(color: ink, fontFamily: 'GeistMono', fontSize: 11, letterSpacing: .66),
           ),
         ],
       ),
@@ -409,8 +361,7 @@ class TestnetBadge extends StatelessWidget {
   const TestnetBadge({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      const SignerChip('Testnet', tone: NoticeTone.caution);
+  Widget build(BuildContext context) => const SignerChip('Testnet', tone: NoticeTone.caution);
 }
 
 class ZignerBrand extends StatelessWidget {
@@ -527,11 +478,7 @@ class InfoRow extends StatelessWidget {
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(4),
           ),
-          child: Icon(
-            icon,
-            size: 20,
-            color: color ?? Theme.of(context).colorScheme.onSurface,
-          ),
+          child: Icon(icon, size: 20, color: color ?? Theme.of(context).colorScheme.onSurface),
         ),
         const SizedBox(width: 14),
         Expanded(
@@ -552,12 +499,7 @@ class InfoRow extends StatelessWidget {
 enum NoticeTone { neutral, caution, danger, success }
 
 class QuietNotice extends StatelessWidget {
-  const QuietNotice(
-    this.text, {
-    super.key,
-    this.warning = false,
-    this.tone = NoticeTone.neutral,
-  });
+  const QuietNotice(this.text, {super.key, this.warning = false, this.tone = NoticeTone.neutral});
 
   final String text;
   final bool warning;
@@ -567,67 +509,31 @@ class QuietNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final brightness = Theme.of(context).brightness;
-    final (surface, foreground, icon) = switch (warning
-        ? NoticeTone.caution
-        : tone) {
-      NoticeTone.neutral => (
-        colors.surfaceContainerHighest,
-        colors.onSurface,
-        Icons.info_outline,
-      ),
+    final (surface, foreground, icon) = switch (warning ? NoticeTone.caution : tone) {
+      NoticeTone.neutral => (colors.surfaceContainerHighest, colors.onSurface, Icons.info_outline),
       NoticeTone.caution =>
         brightness == Brightness.dark
-            ? (
-                const Color(0xFF3A2E10),
-                const Color(0xFFF6CB5E),
-                Icons.info_outline,
-              )
-            : (
-                const Color(0xFFFBEFC8),
-                const Color(0xFF5E4100),
-                Icons.info_outline,
-              ),
+            ? (const Color(0xFF3A2E10), const Color(0xFFF6CB5E), Icons.info_outline)
+            : (const Color(0xFFFBEFC8), const Color(0xFF5E4100), Icons.info_outline),
       NoticeTone.danger =>
         brightness == Brightness.dark
-            ? (
-                const Color(0xFF3B1817),
-                const Color(0xFFF2807B),
-                Icons.warning_amber_rounded,
-              )
-            : (
-                const Color(0xFFF7E2E0),
-                SignerColors.danger,
-                Icons.warning_amber_rounded,
-              ),
+            ? (const Color(0xFF3B1817), const Color(0xFFF2807B), Icons.warning_amber_rounded)
+            : (const Color(0xFFF7E2E0), SignerColors.danger, Icons.warning_amber_rounded),
       NoticeTone.success =>
         brightness == Brightness.dark
-            ? (
-                const Color(0xFF16291F),
-                const Color(0xFF6FCB98),
-                Icons.check_circle_outline,
-              )
-            : (
-                const Color(0xFFE2EFE6),
-                const Color(0xFF1E6A44),
-                Icons.check_circle_outline,
-              ),
+            ? (const Color(0xFF16291F), const Color(0xFF6FCB98), Icons.check_circle_outline)
+            : (const Color(0xFFE2EFE6), const Color(0xFF1E6A44), Icons.check_circle_outline),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: surface,
-        borderRadius: BorderRadius.circular(4),
-      ),
+      decoration: BoxDecoration(color: surface, borderRadius: BorderRadius.circular(4)),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: foreground, size: 18),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              text,
-              style: TextStyle(color: foreground, fontSize: 13, height: 1.5),
-            ),
+            child: Text(text, style: TextStyle(color: foreground, fontSize: 13, height: 1.5)),
           ),
         ],
       ),

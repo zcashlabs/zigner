@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'security/seed_vault.dart';
@@ -30,6 +30,8 @@ class _SignerAppState extends State<SignerApp> {
       }
     } on MissingPluginException {
       // The system appearance is also the default without the Android channel.
+    } on VaultReplyTimeout {
+      return;
     } on PlatformException {
       // A failed preference read leaves the system appearance in effect.
     }
@@ -51,8 +53,7 @@ class _SignerAppState extends State<SignerApp> {
     onChanged: _setAppearance,
     child: MaterialApp(
       title: 'Zigner',
-      builder: (context, child) =>
-          PrivacyShield(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => PrivacyShield(child: child ?? const SizedBox.shrink()),
       theme: ZignerTheme.build(Brightness.light),
       darkTheme: ZignerTheme.build(Brightness.dark),
       themeMode: _mode,

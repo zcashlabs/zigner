@@ -1,63 +1,40 @@
 import 'package:airgapped_zcash_signer/src/app.dart';
 import 'package:airgapped_zcash_signer/src/security/seed_vault.dart';
 import 'package:airgapped_zcash_signer/src/rust/frb_generated.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:flutter/widgets.dart';
+
+import 'vault_test_support.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(RustLib.init);
 
-  testWidgets(
-    'verifies real hardware protection and renders without unlocking a seed',
-    (tester) async {
-      final status = await const SeedVault().status();
-      expect(status.ready, true, reason: status.error);
-      expect(status.protection, anyOf('strongbox', 'tee'));
-      // Only non-secret capability information is printed; no existing signer is read or replaced.
-      // ignore: avoid_print
-      print(
-        'Vault hardware: ${status.protection}; existing signer: ${status.hasSigner}',
-      );
-      if (const bool.fromEnvironment('REQUIRE_DEVICE_UI')) {
-        final deadline = DateTime.now().add(const Duration(seconds: 60));
-        while (tester.binding.lifecycleState != AppLifecycleState.resumed &&
-            DateTime.now().isBefore(deadline)) {
-          await Future<void>.delayed(const Duration(milliseconds: 200));
-        }
-        expect(
-          tester.binding.lifecycleState,
-          AppLifecycleState.resumed,
-          reason: 'Unlock the phone and leave Zigner in the foreground to run device UI assertions.',
-        );
-      }
-      // A locked phone suspends Flutter frames. Capability verification above still
-      // works; UI behavior is also covered by host widget tests.
-      if (tester.binding.lifecycleState != AppLifecycleState.resumed) {
-        // ignore: avoid_print
-        print(
-          'Device UI assertions skipped: phone is locked or app is not in the foreground.',
-        );
-        return;
-      }
-      await tester.pumpWidget(const SignerApp());
-      await tester.pumpAndSettle();
-      if (!status.hasSigner) {
-        if (!status.introSeen) {
-          expect(find.text('Your Zcash keys, kept offline.'), findsOneWidget);
-          await tester.tap(find.text('Skip intro'));
-          await tester.pumpAndSettle();
-        }
-        expect(find.text('Is this phone ready to be a vault?'), findsOneWidget);
-        expect(find.text('Screen lock is on'), findsOneWidget);
-        await tester.tap(find.text('Continue'));
-        await tester.pumpAndSettle();
-        expect(find.text('Create a new wallet'), findsOneWidget);
-        expect(find.text('I already have recovery words'), findsOneWidget);
-      } else {
-        expect(find.text('Unlock'), findsOneWidget);
-      }
-    },
-  );
+  testWidgets('verifies real hardware protection and renders without unlocking a seed', (
+    tester,
+  ) async {
+    await requireIsolatedApp();
+    expect(await selfTest.invokeMethod<bool>('nativeReady'), isTrue);
+    final status = await const SeedVault().status();
+    expect(status.hasSigner, isFalse);
+    expect(status.ready, isTrue, reason: status.error);
+    expect(status.protection, anyOf('strongbox', 'tee'));
+    await expectNoVaultArtifacts();
+    final run = VaultDeviceRun(tester);
+    await run.until(
+      () => tester.binding.lifecycleState == AppLifecycleState.resumed,
+      'Unlock the phone and leave the isolated app in the foreground.',
+    );
+    await tester.pumpWidget(const SignerApp());
+    await tester.pumpAndSettle();
+    if (!status.introSeen) await run.tap('Skip intro');
+    expect(find.text(status.protectionLabel), findsOneWidget);
+    expect(status.internetPermission, isTrue);
+    expect(find.text('Screen lock is on'), findsOneWidget);
+    await run.tap('Continue');
+    expect(find.text('Create a new wallet'), findsOneWidget);
+    expect(find.text('I already have recovery words'), findsOneWidget);
+    run.report('HARDWARE_AND_STARTUP_PASSED (${status.protection})');
+  });
 }

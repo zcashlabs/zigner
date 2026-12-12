@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
 import 'package:airgapped_zcash_signer/src/rust/api/vizor.dart';
 import 'package:airgapped_zcash_signer/src/widgets/qr_camera.dart';
@@ -14,6 +14,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   int _progress = 0;
   String? _error;
   bool _finishing = false;
+  Key _cameraKey = UniqueKey();
 
   @override
   void initState() {
@@ -22,21 +23,33 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   }
 
   void _onCode(String payload) {
-    if (_finishing) return;
+    if (!mounted || _finishing) return;
     try {
       final result = receiveVizorUrPart(part_: payload);
-      if (!mounted) return;
-      setState(() {
-        _progress = result.progress.toInt();
-        _error = null;
-      });
+      final progress = result.progress.toInt();
+      if (_progress != progress || _error != null) {
+        setState(() {
+          _progress = progress;
+          _error = null;
+        });
+      }
       if (result.complete && result.cbor != null) {
         _finishing = true;
         Navigator.of(context).pop(result.cbor);
       }
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      final message = '$error';
+      if (_error != message) setState(() => _error = message);
     }
+  }
+
+  void _reset() {
+    resetVizorScan();
+    setState(() {
+      _progress = 0;
+      _error = null;
+      _cameraKey = UniqueKey();
+    });
   }
 
   @override
@@ -77,17 +90,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: Eyebrow(
-                          _progress == 0
-                              ? 'Waiting for a request'
-                              : 'Reading code',
-                        ),
+                        child: Eyebrow(_progress == 0 ? 'Waiting for a request' : 'Reading code'),
                       ),
                       if (_progress > 0)
-                        Text(
-                          '$_progress%',
-                          style: const TextStyle(fontFamily: 'GeistMono'),
-                        ),
+                        Text('$_progress%', style: const TextStyle(fontFamily: 'GeistMono')),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -98,15 +104,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                           child: Padding(
                             padding: EdgeInsets.only(right: index == 4 ? 0 : 6),
                             child: LinearProgressIndicator(
-                              value: ((_progress - index * 20) / 20).clamp(
-                                0.0,
-                                1.0,
-                              ),
+                              value: ((_progress - index * 20) / 20).clamp(0.0, 1.0),
                               minHeight: 4,
                               color: Theme.of(context).colorScheme.onSurface,
-                              backgroundColor: Theme.of(context)
-                                  .colorScheme
-                                  .outline,
+                              backgroundColor: Theme.of(context).colorScheme.outline,
                             ),
                           ),
                         ),
@@ -122,6 +123,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                     "Hold steady — the code moves. Nothing is signed until you've checked it on the next screen.",
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  if (_progress != 0 || _error != null)
+                    TextButton(onPressed: _reset, child: const Text('Reset scan')),
                   if (_error case final error?)
                     ExpansionTile(
                       tilePadding: EdgeInsets.zero,
@@ -129,10 +132,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                       children: [
                         SelectableText(
                           error,
-                          style: const TextStyle(
-                            fontFamily: 'GeistMono',
-                            fontSize: 12,
-                          ),
+                          style: const TextStyle(fontFamily: 'GeistMono', fontSize: 12),
                         ),
                       ],
                     ),
@@ -144,9 +144,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       ),
       children: [
         SizedBox(
-          height: ((MediaQuery.sizeOf(context).height - 600) * .56)
-              .clamp(8, 138)
-              .toDouble(),
+          height: ((MediaQuery.sizeOf(context).height - 600) * .56).clamp(8, 138).toDouble(),
         ),
         Center(
           child: ConstrainedBox(
@@ -156,10 +154,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  QrCamera(onCode: _onCode),
-                  const IgnorePointer(
-                    child: CustomPaint(painter: _ScannerFramePainter()),
-                  ),
+                  QrCamera(key: _cameraKey, onCode: _onCode),
+                  const IgnorePointer(child: CustomPaint(painter: _ScannerFramePainter())),
                 ],
               ),
             ),

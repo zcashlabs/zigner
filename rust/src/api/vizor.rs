@@ -1,5 +1,3 @@
-use std::sync::{LazyLock, Mutex};
-
 use orchard::pczt::VerifyError;
 use pczt::roles::{
     signer::{
@@ -22,14 +20,14 @@ use zcash_keys::{
     address::{Address, UnifiedAddress},
     keys::UnifiedSpendingKey,
 };
-use zcash_protocol::{consensus::Network, value::MAX_MONEY};
+use zcash_protocol::{consensus::Network, constants::testnet, value::MAX_MONEY};
 use zeroize::Zeroizing;
 use zip32::{fingerprint::SeedFingerprint, AccountId};
 
 use crate::bip39_seed::{seed_from_vault_payload, SecretSeed};
 use crate::error_code::ErrorCode;
-use crate::secure_thread;
 use crate::view_keys::{self, Class, EncodedViewKeys, ViewKeys};
+use crate::{secure_thread, ur_scan};
 
 /// Signing failures. Their details never leave the secret path.
 #[derive(Debug)]
@@ -46,6 +44,8 @@ impl From<pczt::roles::low_level_signer::OrchardParseError> for CompactSignError
 
 pub(crate) const MAX_BATCH_CBOR_BYTES: usize = 80 * 1024;
 const MAX_BATCH_MESSAGES: usize = 40;
+const MAX_BATCH_ACTIONS: usize = 1024;
+const PCZT_BATCH_HEADER_BYTES: usize = 12;
 const MAX_BATCH_SIGNATURES: usize = 96;
 const MAX_REQUEST_ID_BYTES: usize = 255;
 /// The most QR parts any response may have. Checked at review (with the real
@@ -57,12 +57,8 @@ const ACCOUNT_NAME: &str = "Zigner";
 // desktop webcams can focus on reliably. The extra frames are preferable to a
 // single dense response that cannot be recognized.
 const QR_FRAGMENT_LENGTH: usize = 120;
-
-struct ScanSession {
-    decoder: ur::Decoder,
-}
-
-static SCAN_SESSION: LazyLock<Mutex<Option<ScanSession>>> = LazyLock::new(|| Mutex::new(None));
+const MAX_RESPONSE_UR_CHARS: usize = 320;
+const MAX_USER_ADDRESS_BYTES: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub struct UrScanProgress {
@@ -165,90 +161,77 @@ fn encode_ur_parts(cbor: &[u8], ur_type: &str) -> Result<Vec<String>, ErrorCode>
     }
     (0..count)
         .map(|_| {
-            encoder
-                .next_part()
-                .map(|part| part.to_uppercase())
-                .map_err(|_| ErrorCode::Internal)
+            let part = encoder.next_part().map_err(|_| ErrorCode::Internal)?;
+            if part.len() > MAX_RESPONSE_UR_CHARS {
+                return Err(ErrorCode::Internal);
+            }
+            Ok(part.to_ascii_uppercase())
         })
         .collect()
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn reset_vizor_scan() {
-    if let Ok(mut session) = SCAN_SESSION.lock() {
-        *session = None;
-    }
+    ur_scan::reset();
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn receive_vizor_ur_part(part: String) -> Result<UrScanProgress, String> {
-    let normalized = part.trim().to_lowercase();
-    if !normalized.starts_with("ur:zcash-sign-batch/") {
-        return Err("Expected a zcash-sign-batch QR from Vizor.".to_owned());
-    }
-    if let Ok((ur::ur::Kind::SinglePart, message)) = ur::decode(&normalized) {
-        if message.len() > MAX_BATCH_CBOR_BYTES {
-            return Err("Vizor signing request exceeds the 80 KiB safety limit.".to_owned());
-        }
-        return Ok(UrScanProgress {
-            complete: true,
-            progress: 100,
-            cbor: Some(message),
-        });
-    }
-    let mut guard = SCAN_SESSION
-        .lock()
-        .map_err(|_| "QR decoder state is unavailable".to_owned())?;
-    let session = guard.get_or_insert_with(|| ScanSession {
-        decoder: ur::Decoder::default(),
-    });
-    session
-        .decoder
-        .receive(&normalized)
-        .map_err(|e| format!("Invalid animated QR part: {e}"))?;
-    let progress = u32::from(session.decoder.progress());
-    if !session.decoder.complete() {
-        return Ok(UrScanProgress {
-            complete: false,
-            progress,
-            cbor: None,
-        });
-    }
-    let message = session
-        .decoder
-        .message()
-        .map_err(|e| format!("Animated QR assembly failed: {e}"))?
-        .ok_or_else(|| "Animated QR completed without a payload".to_owned())?;
-    *guard = None;
-    if message.len() > MAX_BATCH_CBOR_BYTES {
-        return Err("Vizor signing request exceeds the 80 KiB safety limit.".to_owned());
-    }
-    Ok(UrScanProgress {
-        complete: true,
-        progress: 100,
-        cbor: Some(message),
-    })
+    ur_scan::receive(&part)
 }
 
-fn decode_batch(cbor: Vec<u8>) -> Result<(ZcashSignBatch, BatchSignRequest), String> {
-    if cbor.len() > MAX_BATCH_CBOR_BYTES {
+fn decode_batch(cbor: &[u8]) -> Result<(ZcashSignBatch, BatchSignRequest), String> {
+    if cbor.is_empty() || cbor.len() > MAX_BATCH_CBOR_BYTES {
         return Err("Vizor signing request exceeds the 80 KiB safety limit.".to_owned());
     }
-    let envelope: ZcashSignBatch = cbor
-        .try_into()
-        .map_err(|e| format!("Invalid zcash-sign-batch envelope: {e:?}"))?;
+    let mut decoder = minicbor::Decoder::new(cbor);
+    let envelope = decoder
+        .decode::<ZcashSignBatch>()
+        .map_err(|_| "Invalid zcash-sign-batch envelope.")?;
+    if decoder.position() != cbor.len() {
+        return Err("Unexpected data after the zcash-sign-batch envelope.".to_owned());
+    }
     if envelope.get_request_id().is_empty() {
         return Err("Vizor signing request has no request id.".to_owned());
     }
     if envelope.get_request_id().len() > MAX_REQUEST_ID_BYTES {
         return Err("Vizor signing request id is too long.".to_owned());
     }
-    let request = BatchSignRequest::parse(envelope.get_data())
-        .map_err(|e| format!("Invalid PCZT signing batch: {e:?}"))?;
-    if request.pczts().is_empty() || request.pczts().len() > MAX_BATCH_MESSAGES {
+
+    let data = envelope.get_data();
+    // The versioned PCZB header precedes Postcard's transaction-vector length.
+    // The library parser still validates the header and every transaction.
+    let body = data
+        .get(PCZT_BATCH_HEADER_BYTES..)
+        .ok_or("Invalid PCZT signing batch.")?;
+    let (count, _) =
+        postcard::take_from_bytes::<usize>(body).map_err(|_| "Invalid PCZT signing batch.")?;
+    if !(1..=MAX_BATCH_MESSAGES).contains(&count) {
         return Err("Vizor signing batch has an unsupported transaction count.".to_owned());
     }
+    let request = BatchSignRequest::parse(data).map_err(|_| "Invalid PCZT signing batch.")?;
+    if request.pczts().len() != count {
+        return Err("Vizor signing batch has an inconsistent transaction count.".to_owned());
+    }
     Ok((envelope, request))
+}
+
+fn validate_batch_structure(request: &BatchSignRequest) -> Result<(), String> {
+    let mut actions = 0;
+    for pczt in request.pczts() {
+        reject_unreviewable_pools(pczt)?;
+        // PCZT exposes the SLIP-44 field through its Serde representation.
+        let global = serde_json::to_value(pczt.global())
+            .map_err(|_| "The signing request has invalid network data.")?;
+        if global["coin_type"].as_u64() != Some(u64::from(testnet::COIN_TYPE)) {
+            return Err("This prototype signs testnet requests only.".to_owned());
+        }
+        actions += pczt.orchard().actions().len() + pczt.ironwood().actions().len();
+        if actions > MAX_BATCH_ACTIONS {
+            return Err("Vizor signing batch has too many shielded actions.".to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// Rejects transaction effects that the review screen cannot show.
@@ -315,13 +298,17 @@ fn spend_plan(pczt: &pczt::Pczt) -> Result<SpendPlan, String> {
         pool: orchard::ValuePool,
         returned: &mut Vec<(orchard::ValuePool, usize)>,
     ) -> usize {
-        let signable = signable_action_indices(bundle);
+        let mut signable = 0;
         for (index, action) in bundle.actions().iter().enumerate() {
-            if action.spend().spend_auth_sig().is_some() || signable.contains(&index) {
+            let spend = action.spend();
+            if spend.spend_auth_sig().is_some() {
+                returned.push((pool, index));
+            } else if spend.alpha().is_some() {
+                signable += 1;
                 returned.push((pool, index));
             }
         }
-        signable.len()
+        signable
     }
 
     let mut plan = SpendPlan {
@@ -620,6 +607,12 @@ fn verify_action(
     ironwood: bool,
 ) -> Result<(u64, VerifiedOutput), String> {
     let output = action.output();
+    if let Some(value) = output.value() {
+        within_money_supply(value.inner())?;
+    }
+    if let Some(value) = action.spend().value() {
+        within_money_supply(value.inner())?;
+    }
     // Requires `recipient`, `value` and `rseed`, and recomputes `cmx` from them.
     output
         .verify_note_commitment(action.spend())
@@ -641,10 +634,10 @@ fn verify_action(
         DisplayedMemo::parse(&recover_memo(action)?)
     };
     Ok((
-        within_money_supply(spent.inner())?,
+        spent.inner(),
         VerifiedOutput {
             ironwood,
-            value: within_money_supply(value.inner())?,
+            value: value.inner(),
             address: display_address(output.user_address().as_deref(), recipient)?,
             recipient: *recipient,
             memo,
@@ -662,6 +655,9 @@ fn display_address(
     recipient: &orchard::Address,
 ) -> Result<String, String> {
     match user_address {
+        Some(user_address) if user_address.len() > MAX_USER_ADDRESS_BYTES => {
+            Err("has a user address that exceeds the size limit".to_owned())
+        }
         Some(user_address) => match Address::decode(&Network::TestNetwork, user_address) {
             Some(Address::Unified(address)) if address.orchard() == Some(recipient) => {
                 Ok(user_address.to_owned())
@@ -706,14 +702,16 @@ struct TransactionRecipients {
 }
 
 /// A batch that passed every policy check, before labelling.
-#[derive(Clone)]
 struct Reviewed {
     /// The unlabelled review.
     review: BatchReview,
     request_digest: [u8; 32],
     recipients: Vec<TransactionRecipients>,
-    /// The recipient of each entry of `review.outputs`.
-    listed: Vec<orchard::Address>,
+    /// The pool and action index of each visible output, in review order.
+    listed: Vec<(usize, usize)>,
+    request: BatchSignRequest,
+    request_id: Vec<u8>,
+    expected_returned: usize,
 }
 
 const REVIEW_DIGEST_TAG: &[u8] = b"org.zcash.zigner/review/v1";
@@ -763,93 +761,111 @@ fn classes(recipients: &[TransactionRecipients], keys: &ViewKeys) -> Vec<[Vec<Cl
         .collect()
 }
 
-/// Runs every policy check on `cbor` and verifies every output.
-fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
-    let (envelope, request) = decode_batch(cbor.to_vec())?;
-    let mut orchard_spends = 0usize;
-    let mut ironwood_spends = 0usize;
-    let mut visible_output_total = 0u64;
-    let mut fee_total = 0u64;
-    let mut conventional_fee = 0u64;
-    let mut outputs = Vec::new();
-    let mut listed = Vec::new();
-    let mut recipients = Vec::with_capacity(request.pczts().len());
-    let mut hidden_zero_value_outputs = 0u32;
-    let mut returned = Vec::with_capacity(request.pczts().len());
-    for (transaction, pczt) in (1u32..).zip(request.pczts()) {
-        reject_unreviewable_pools(pczt)?;
-        let plan = spend_plan(pczt)?;
-        orchard_spends += plan.orchard;
-        ironwood_spends += plan.ironwood;
-        returned.push(plan.returned);
-        let verified = verify_transaction(pczt)?;
-        fee_total = fee_total
-            .checked_add(verified.fee)
-            .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())?;
+#[derive(Default)]
+struct ReviewOutputs {
+    visible: Vec<ReviewedOutput>,
+    listed: Vec<(usize, usize)>,
+    hidden: u32,
+    total_zat: u64,
+}
+
+impl ReviewOutputs {
+    fn add_transaction(
+        &mut self,
+        transaction: u32,
+        outputs: Vec<VerifiedOutput>,
+    ) -> Result<TransactionRecipients, String> {
         let mut pools = TransactionRecipients {
             orchard: Vec::new(),
             ironwood: Vec::new(),
         };
-        for VerifiedOutput {
-            ironwood,
-            value,
-            address,
-            recipient,
-            memo,
-        } in verified.outputs
-        {
-            if ironwood {
-                pools.ironwood.push(recipient);
+        for output in outputs {
+            let pool = if output.ironwood {
+                &mut pools.ironwood
             } else {
-                pools.orchard.push(recipient);
-            }
-            // A zero-value output moves no funds; it is counted, not listed.
-            if value == 0 {
-                hidden_zero_value_outputs += 1;
+                &mut pools.orchard
+            };
+            let action_index = pool.len();
+            pool.push(output.recipient);
+            if output.value == 0 {
+                self.hidden += 1;
                 continue;
             }
-            outputs.push(ReviewedOutput {
+            self.total_zat = add_zat(self.total_zat, output.value)?;
+            self.listed
+                .push((usize::from(output.ironwood), action_index));
+            self.visible.push(ReviewedOutput {
                 transaction,
-                ironwood,
-                value_zat: value,
-                address,
+                ironwood: output.ironwood,
+                value_zat: output.value,
+                address: output.address,
                 kind: OutputKind::Unlabelled,
-                memo_kind: memo.kind,
-                memo: memo.text,
+                memo_kind: output.memo.kind,
+                memo: output.memo.text,
             });
-            listed.push(recipient);
-            visible_output_total = visible_output_total
-                .checked_add(value)
-                .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())?;
         }
-        conventional_fee = conventional_fee.saturating_add(zip317_conventional_fee(
-            pools.orchard.len() + pools.ironwood.len(),
-        ));
-        recipients.push(pools);
+        Ok(pools)
     }
-    let signature_count = orchard_spends + ironwood_spends;
-    if signature_count == 0 || signature_count > MAX_BATCH_SIGNATURES {
+}
+
+fn add_zat(total_zat: u64, value_zat: u64) -> Result<u64, String> {
+    total_zat
+        .checked_add(value_zat)
+        .ok_or_else(|| AMOUNTS_DO_NOT_ADD_UP.to_owned())
+}
+
+fn batch_spend_plan(request: &BatchSignRequest) -> Result<(u32, u32, Vec<SpendPlan>), String> {
+    let mut plans = Vec::with_capacity(request.pczts().len());
+    let (mut orchard_spends, mut ironwood_spends) = (0, 0);
+    for pczt in request.pczts() {
+        let plan = spend_plan(pczt)?;
+        orchard_spends += plan.orchard;
+        ironwood_spends += plan.ironwood;
+        plans.push(plan);
+    }
+    if !(1..=MAX_BATCH_SIGNATURES).contains(&(orchard_spends + ironwood_spends)) {
         return Err("Vizor signing batch has an unsupported signature count.".to_owned());
     }
-    check_response_size(&returned, envelope.get_request_id(), MAX_UR_PARTS)?;
+    Ok((orchard_spends as u32, ironwood_spends as u32, plans))
+}
+
+/// Runs every policy check on `cbor` and verifies every output.
+fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
+    let (envelope, request) = decode_batch(cbor)?;
+    validate_batch_structure(&request)?;
+    let (orchard_spend_count, ironwood_spend_count, plans) = batch_spend_plan(&request)?;
+    let returned: Vec<_> = plans.into_iter().map(|plan| plan.returned).collect();
+    let request_id = envelope.get_request_id().to_vec();
+    check_response_size(&returned, &request_id, MAX_UR_PARTS)?;
+
+    let mut fee_total_zat = 0;
+    let mut conventional_fee_zat = 0;
+    let mut outputs = ReviewOutputs::default();
+    let mut recipients = Vec::with_capacity(request.pczts().len());
+    for (transaction, pczt) in (1u32..).zip(request.pczts()) {
+        let verified = verify_transaction(pczt)?;
+        fee_total_zat = add_zat(fee_total_zat, verified.fee)?;
+        conventional_fee_zat += zip317_conventional_fee(verified.outputs.len());
+        recipients.push(outputs.add_transaction(transaction, verified.outputs)?);
+    }
+    let high_fee = fee_is_high(fee_total_zat, conventional_fee_zat);
     let mut warnings = vec![
         "Testnet only. Confirm the transaction details shown in Vizor before signing.".to_owned(),
     ];
-    let high_fee = fee_is_high(fee_total, conventional_fee);
     if high_fee {
         warnings.push(HIGH_FEE.to_owned());
     }
     let request_digest: [u8; 32] = sha2::Sha256::digest(cbor).into();
     Ok(Reviewed {
         review: BatchReview {
-            request_id_hex: hex::encode(envelope.get_request_id()),
+            request_id_hex: hex::encode(&request_id),
             transaction_count: request.pczts().len() as u32,
-            orchard_spend_count: orchard_spends as u32,
-            ironwood_spend_count: ironwood_spends as u32,
-            visible_output_total_zat: visible_output_total,
-            fee_zat: fee_total,
-            outputs,
-            hidden_zero_value_outputs,
+            orchard_spend_count,
+            ironwood_spend_count,
+            visible_output_total_zat: outputs.total_zat,
+            fee_zat: fee_total_zat,
+            outputs: outputs.visible,
+            hidden_zero_value_outputs: outputs.hidden,
             labelled: false,
             sent_total_zat: 0,
             own_address_total_zat: 0,
@@ -861,7 +877,10 @@ fn review_unlabelled(cbor: &[u8]) -> Result<Reviewed, String> {
         },
         request_digest,
         recipients,
-        listed,
+        listed: outputs.listed,
+        request,
+        request_id,
+        expected_returned: returned.iter().map(Vec::len).sum(),
     })
 }
 
@@ -890,13 +909,15 @@ fn label(reviewed: Reviewed, keys: &ViewKeys) -> BatchReview {
         request_digest,
         recipients,
         listed,
+        ..
     } = reviewed;
     let all = classes(&recipients, keys);
     let (mut sent, mut own, mut change) = (0u64, 0u64, 0u64);
     let mut unusual = false;
-    for (output, recipient) in review.outputs.iter_mut().zip(&listed) {
+    assert_eq!(review.outputs.len(), listed.len());
+    for (output, (pool, action)) in review.outputs.iter_mut().zip(listed) {
         // Each total is a part of the checked visible total, so none overflows.
-        output.kind = match keys.classify(recipient) {
+        output.kind = match all[output.transaction as usize - 1][pool][action] {
             Class::NotThisAccount => {
                 sent += output.value_zat;
                 unusual |= !output.ironwood;
@@ -1006,10 +1027,13 @@ fn sign_batch_with(
         review_digest: shown,
     } = reviewed;
     // Re-run every policy check on the exact bytes that will be signed.
-    let review = review_unlabelled(&cbor).map_err(|_| ErrorCode::Policy)?;
-    if review.request_digest != digest {
+    if cbor.len() > MAX_BATCH_CBOR_BYTES {
+        return Err(ErrorCode::Policy);
+    }
+    if <[u8; 32]>::from(sha2::Sha256::digest(&cbor)) != digest {
         return Err(ErrorCode::Digest);
     }
+    let review = review_unlabelled(&cbor).map_err(|_| ErrorCode::Policy)?;
     // An unlabelled review showed every output with no label: nothing to confirm.
     let labelled = shown != review_digest(&digest, None);
     if labelled {
@@ -1022,28 +1046,15 @@ fn sign_batch_with(
             }
         }
     }
-    let (envelope, request) = decode_batch(cbor).map_err(|_| ErrorCode::Policy)?;
+    let Reviewed {
+        request,
+        request_id,
+        expected_returned,
+        recipients,
+        ..
+    } = review;
     let account = AccountId::try_from(account_index).map_err(|_| ErrorCode::Account)?;
-    let mut expected_returned = 0usize;
-    let mut sighashes = Vec::with_capacity(request.pczts().len());
-    for pczt in request.pczts() {
-        expected_returned += spend_plan(pczt)
-            .map_err(|_| ErrorCode::Policy)?
-            .returned
-            .len();
-        // The transported batch is intentionally compact and can omit spend FVKs.
-        // Constructing the high-level signer still validates the PCZT structure and
-        // gives us the canonical shielded sighash, but its Ironwood signing method
-        // requires an FVK that the signature itself does not depend on. The crate's
-        // low-level external-signer role is designed for this exact wire format.
-        // Computed before the seed is derived, so a request it rejects never
-        // decrypts anything.
-        sighashes.push(
-            Signer::new(pczt.clone())
-                .map_err(|_| ErrorCode::Policy)?
-                .shielded_sighash(),
-        );
-    }
+    let sighashes = signing_sighashes(&request)?;
 
     let seed = derive()?;
     #[cfg(zigner_selftest)]
@@ -1056,28 +1067,14 @@ fn sign_batch_with(
         drop(seed);
         if labelled {
             let keys = ViewKeys::from_fvk(&orchard::keys::FullViewingKey::from(usk.orchard()));
-            if shown != review_digest(&digest, Some(&classes(&review.recipients, &keys))) {
+            if shown != review_digest(&digest, Some(&classes(&recipients, &keys))) {
                 return Err(ErrorCode::Review);
             }
         }
         orchard::keys::SpendAuthorizingKey::from(usk.orchard())
     };
 
-    let mut all_signatures = Vec::with_capacity(request.pczts().len());
-    for (pczt, sighash) in request.pczts().iter().cloned().zip(sighashes) {
-        let signed = pczt::roles::low_level_signer::Signer::new(pczt)
-            .sign_orchard_with::<CompactSignError, _>(|_, bundle, _| {
-                sign_bundle(bundle, sighash, &ask)
-            })
-            .and_then(|signer| {
-                signer.sign_ironwood_with::<CompactSignError, _>(|_, bundle, _| {
-                    sign_bundle(bundle, sighash, &ask)
-                })
-            })
-            .map_err(|_| ErrorCode::Internal)?
-            .finish();
-        all_signatures.push(extract_orchard_spend_auth_signatures(&signed));
-    }
+    let all_signatures = sign_transactions(&request, sighashes, &ask)?;
     #[cfg(zigner_selftest)]
     crate::selftest::maybe_panic();
 
@@ -1087,15 +1084,55 @@ fn sign_batch_with(
     if signature_count != expected_returned {
         return Err(ErrorCode::Internal);
     }
-    let result_cbor = batch_result_cbor(envelope.get_request_id(), all_signatures)?;
+    let result_cbor = batch_result_cbor(&request_id, all_signatures)?;
     Ok(SignedBatch {
-        request_id_hex: hex::encode(envelope.get_request_id()),
+        request_id_hex: hex::encode(request_id),
         signature_count: u32::try_from(signature_count).map_err(|_| ErrorCode::Internal)?,
         ur_parts: encode_ur_parts(
             &result_cbor,
             &ZcashBatchSigResult::get_registry_type().get_type(),
         )?,
     })
+}
+
+// The high-level Signer validates the structure and supplies the canonical sighash.
+// The low-level role can sign compact PCZTs whose spend FVKs were redacted.
+fn signing_sighashes(request: &BatchSignRequest) -> Result<Vec<[u8; 32]>, ErrorCode> {
+    request
+        .pczts()
+        .iter()
+        .map(|pczt| {
+            Signer::new(pczt.clone())
+                .map(|signer| signer.shielded_sighash())
+                .map_err(|_| ErrorCode::Policy)
+        })
+        .collect()
+}
+
+fn sign_transactions(
+    request: &BatchSignRequest,
+    sighashes: Vec<[u8; 32]>,
+    ask: &orchard::keys::SpendAuthorizingKey,
+) -> Result<Vec<Vec<pczt::roles::signer::SpendAuthSignature>>, ErrorCode> {
+    if request.pczts().len() != sighashes.len() {
+        return Err(ErrorCode::Internal);
+    }
+    let mut all_signatures = Vec::with_capacity(request.pczts().len());
+    for (pczt, sighash) in request.pczts().iter().cloned().zip(sighashes) {
+        let signed = pczt::roles::low_level_signer::Signer::new(pczt)
+            .sign_orchard_with::<CompactSignError, _>(|_, bundle, _| {
+                sign_bundle(bundle, sighash, ask)
+            })
+            .and_then(|signer| {
+                signer.sign_ironwood_with::<CompactSignError, _>(|_, bundle, _| {
+                    sign_bundle(bundle, sighash, ask)
+                })
+            })
+            .map_err(|_| ErrorCode::Internal)?
+            .finish();
+        all_signatures.push(extract_orchard_spend_auth_signatures(&signed));
+    }
+    Ok(all_signatures)
 }
 
 fn sign_bundle(
@@ -1460,9 +1497,20 @@ mod tests {
         fn check_signed_batch(pczts: Vec<Pczt>) {
             let cbor = sign_batch_cbor(pczts.clone());
             let review = inspect(cbor.clone()).unwrap();
-            let signed = sign_reviewed(cbor).unwrap();
-            let result: ZcashBatchSigResult = decode_parts(&signed.ur_parts).try_into().unwrap();
-            assert_eq!(hex::encode(result.get_request_id()), review.request_id_hex);
+            let signed = sign_reviewed(cbor.clone()).unwrap();
+            let (total, new_signatures) = verify_response(&cbor, &signed.ur_parts);
+            assert_eq!(total, signed.signature_count as usize);
+            assert_eq!(
+                new_signatures,
+                (review.orchard_spend_count + review.ironwood_spend_count) as usize
+            );
+        }
+
+        pub(super) fn verify_response(cbor: &[u8], parts: &[String]) -> (usize, usize) {
+            let (request_envelope, request) = decode_batch(cbor).unwrap();
+            let pczts = request.pczts();
+            let result: ZcashBatchSigResult = decode_parts(parts).try_into().unwrap();
+            assert_eq!(result.get_request_id(), request_envelope.get_request_id());
             let response = BatchSignResponse::parse(result.get_data()).unwrap();
             assert_eq!(response.signatures().len(), pczts.len());
             let mut new_signatures = 0;
@@ -1500,11 +1548,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(
-                new_signatures,
-                (review.orchard_spend_count + review.ironwood_spend_count) as usize
-            );
-            assert_eq!(total, signed.signature_count as usize);
+            (total, new_signatures)
         }
 
         #[test]
@@ -1542,7 +1586,7 @@ mod tests {
                 vec![build_pczt(), vizor_compact_view(build_pczt()), build_pczt()],
             ] {
                 let cbor = sign_batch_cbor(pczts.clone());
-                let (envelope, _) = decode_batch(cbor.clone()).unwrap();
+                let (envelope, _) = decode_batch(&cbor).unwrap();
                 let returned = pczts
                     .iter()
                     .map(|pczt| spend_plan(pczt).unwrap().returned)
@@ -1586,10 +1630,10 @@ mod tests {
         let compact = vizor_compact_view(build_pczt());
         let batch = |n: usize| sign_batch_cbor(vec![compact.clone(); n]);
         let mut count = 1;
-        while count < MAX_BATCH_MESSAGES && decode_batch(batch(count + 1)).is_ok() {
+        while count < MAX_BATCH_MESSAGES && decode_batch(&batch(count + 1)).is_ok() {
             count += 1;
         }
-        assert!(decode_batch(batch(count + 1)).is_err());
+        assert!(decode_batch(&batch(count + 1)).is_err());
         let cbor = batch(count);
         println!(
             "largest accepted batch: {count} transactions, {} B",
@@ -1639,6 +1683,27 @@ mod tests {
     /// The batch the device integration test signs after importing the public
     /// test mnemonic. Regenerate with `ZIGNER_WRITE_DEVICE_FIXTURE=1 cargo test`.
     #[test]
+    fn mainnet_coin_type_is_refused_before_deriving_a_seed() {
+        use crate::test_fixtures::{build_pczt, sign_batch_cbor};
+        let wire = pczt::v2::Pczt::try_from(build_pczt()).unwrap();
+        let mut fields = serde_json::to_value(wire).unwrap();
+        fields["global"]["coin_type"] = zcash_protocol::constants::mainnet::COIN_TYPE.into();
+        let mainnet: pczt::v2::Pczt = serde_json::from_value(fields).unwrap();
+        let cbor = sign_batch_cbor(vec![pczt::Pczt::parse(&mainnet.serialize()).unwrap()]);
+        let digest = digest_of(&cbor);
+        assert_eq!(
+            inspect(cbor.clone()).unwrap_err(),
+            "This prototype signs testnet requests only."
+        );
+        assert!(matches!(
+            sign_batch_with(request(cbor, digest, unlabelled(digest)), None, 0, || {
+                panic!("a mainnet request must fail before seed derivation");
+            }),
+            Err(ErrorCode::Policy)
+        ));
+    }
+
+    #[test]
     fn committed_device_fixture_is_reviewable_and_signable() {
         use crate::test_fixtures::{build_pczt, sign_batch_cbor_with_id, vizor_compact_view};
         let path = concat!(
@@ -1679,11 +1744,21 @@ mod tests {
         let batch = include_str!("../../../test_vectors/sign_batch_fixture.hex").trim();
         assert!(compact.contains(&format!("signBatchFixtureHex={batch};")));
         assert!(dart.contains(&hex::encode(b"zigner-device-fixture")));
+        let cbor = hex::decode(batch).unwrap();
+        let parts = encode_ur_parts(&cbor, "zcash-sign-batch").unwrap();
+        if std::env::var_os("ZIGNER_PRINT_REQUEST_URS").is_some() {
+            for part in &parts {
+                println!("{part}");
+            }
+        } else {
+            for part in parts {
+                assert!(compact.contains(&part));
+            }
+        }
     }
 
     #[test]
     fn scanner_rejects_unrelated_ur_types() {
-        reset_vizor_scan();
         assert_eq!(
             receive_vizor_ur_part("ur:bytes/abcd".to_owned()).unwrap_err(),
             "Expected a zcash-sign-batch QR from Vizor."
@@ -1974,7 +2049,11 @@ mod tests {
                 let review = review_with(&sign_batch_cbor(vec![pczt]), None).unwrap();
                 assert_eq!(payee(&review).memo_kind, MemoKind::Text);
                 assert_eq!(payee(&review).memo, message);
-                for output in review.outputs.iter().filter(|o| o.value_zat != PAYMENT_VALUE) {
+                for output in review
+                    .outputs
+                    .iter()
+                    .filter(|o| o.value_zat != PAYMENT_VALUE)
+                {
                     assert_eq!(output.memo_kind, MemoKind::None);
                     assert!(output.memo.is_empty());
                 }
@@ -2180,18 +2259,77 @@ mod tests {
 
         /// The migration fixture in Vizor's compact view.
         fn vizor_compact_view_any(recipient: orchard::Address) -> pczt::Pczt {
-            use pczt::roles::redactor::Redactor;
-            Redactor::new(build_migration_pczt(recipient))
-                .redact_orchard_with(|mut bundle| {
-                    bundle.clear_zkproof();
-                    bundle.clear_bsk();
-                    bundle.redact_actions(|mut action| {
-                        action.clear_spend_witness();
-                        action.clear_spend_fvk();
-                    });
-                    bundle.compact_resolvable_fields();
-                })
-                .finish()
+            vizor_compact_view(build_migration_pczt(recipient))
+        }
+
+        /// The integration batch pairs a compact Orchard migration with the original payment.
+        #[test]
+        fn mixed_device_fixture_checks_both_pools() {
+            use crate::test_fixtures::sign_batch_cbor_with_id;
+            const ID: &[u8] = b"zigner-device-mixed";
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../test_vectors/mixed_batch_fixture.hex"
+            );
+            if std::env::var_os("ZIGNER_WRITE_MIXED_DEVICE_FIXTURE").is_some() {
+                let payment = hex::decode(
+                    include_str!("../../../test_vectors/sign_batch_fixture.hex").trim(),
+                )
+                .unwrap();
+                let (_, payment) = decode_batch(&payment).unwrap();
+                let own = account_fvk().address_at(0u32, Scope::External);
+                let batch = sign_batch_cbor_with_id(
+                    vec![payment.pczts()[0].clone(), vizor_compact_view_any(own)],
+                    ID.to_vec(),
+                );
+                std::fs::write(path, hex::encode(&batch) + "\n").unwrap();
+                for part in encode_ur_parts(&batch, "zcash-sign-batch").unwrap() {
+                    println!("{part}");
+                }
+            }
+            let cbor = hex::decode(std::fs::read_to_string(path).unwrap().trim()).unwrap();
+            let review = review(&cbor, own_keys());
+            assert_eq!(review.request_id_hex, hex::encode(ID));
+            assert_eq!(
+                (review.orchard_spend_count, review.ironwood_spend_count),
+                (1, 1)
+            );
+            assert_eq!(review.sent_total_zat, PAYMENT_VALUE);
+            assert_eq!(review.change_total_zat, CHANGE_VALUE);
+            assert_eq!(review.own_address_total_zat, MIGRATED_VALUE);
+            assert_eq!(review.fee_zat, 2 * FEE);
+            let signed = sign_shown(cbor.clone(), &review.review_digest, Some(own_keys())).unwrap();
+            assert_eq!(signed.signature_count, 2);
+            assert_eq!(
+                super::signatures::verify_response(&cbor, &signed.ur_parts),
+                (2, 2)
+            );
+            if let Some(response_path) = std::env::var_os("ZIGNER_DEVICE_RESPONSE_FILE") {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct DeviceResponse {
+                    request_id_hex: String,
+                    ur_parts: Vec<String>,
+                }
+
+                let response_file = std::fs::read(response_path).unwrap();
+                assert!(response_file.len() <= 1024 * 1024);
+                let response: DeviceResponse = serde_json::from_slice(&response_file).unwrap();
+                assert_eq!(response.request_id_hex, hex::encode(ID));
+                assert_eq!(
+                    super::signatures::verify_response(&cbor, &response.ur_parts),
+                    (2, 2)
+                );
+                println!("Verified both spend signatures from the isolated device response.");
+            }
+            if std::env::var_os("ZIGNER_WRITE_MIXED_DEVICE_FIXTURE").is_none() {
+                let dart = include_str!("../../../integration_test/vault_fixtures.dart");
+                let compact = dart.replace(['\'', '\n', ' ', ','], "");
+                assert!(dart.contains(&hex::encode(ID)));
+                for part in encode_ur_parts(&cbor, "zcash-sign-batch").unwrap() {
+                    assert!(compact.contains(&part));
+                }
+            }
         }
 
         #[test]
@@ -2264,7 +2402,7 @@ mod tests {
             assert_ne!(labelled, review_digest(&reviewed.request_digest, None));
             assert_eq!(
                 hex::encode(labelled),
-                label(reviewed.clone(), &keys).review_digest
+                label(review_unlabelled(&cbor).unwrap(), &keys).review_digest
             );
             // Flipping any single class, a hidden one included, changes it.
             for index in 0..ironwood_actions {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
@@ -7,11 +7,7 @@ import '../widgets/animated_ur_qr.dart';
 import '../widgets/vault_illustration.dart';
 
 class SignatureScreen extends StatelessWidget {
-  const SignatureScreen({
-    super.key,
-    required this.signature,
-    this.approvedTotal,
-  });
+  const SignatureScreen({super.key, required this.signature, this.approvedTotal});
 
   final SignedBatchResult signature;
   final BigInt? approvedTotal;
@@ -32,11 +28,7 @@ class SignatureScreen extends StatelessWidget {
     children: [
       Row(
         children: [
-          const VaultIllustration(
-            VaultIllustrationKind.seal,
-            width: 65,
-            height: 56,
-          ),
+          const VaultIllustration(VaultIllustrationKind.seal, width: 65, height: 56),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

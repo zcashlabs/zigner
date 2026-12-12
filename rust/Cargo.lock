@@ -1934,11 +1934,14 @@ dependencies = [
 name = "signer_core"
 version = "0.1.0"
 dependencies = [
+ "crc",
  "flutter_rust_bridge",
  "hex",
  "jni",
  "log",
+ "minicbor",
  "pbkdf2",
+ "postcard",
  "rand 0.10.3",
  "serde",
  "serde_json",

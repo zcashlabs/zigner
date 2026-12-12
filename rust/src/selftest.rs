@@ -89,7 +89,15 @@ pub(crate) fn maybe_panic() {
 /// Holds the secret thread right after seed derivation, while the seed is
 /// live, until the memory scanner releases it or the timeout passes.
 pub(crate) fn after_seed_derivation(name: &str) {
-    if FAULT.load(Ordering::SeqCst) != FAULT_CHECKPOINT {
+    if FAULT
+        .compare_exchange(
+            FAULT_CHECKPOINT,
+            FAULT_NONE,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_err()
+    {
         return;
     }
     let nonce = SystemTime::now()
