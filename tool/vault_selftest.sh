@@ -5,9 +5,9 @@
 # refuses them in optimized builds.
 #
 # Usage:
-#   tool/vault_selftest.sh [--bad-registration] [flutter args...]
+#   tool/vault_selftest.sh [--bad-registration] build [flutter build args...]
 # Examples:
-#   tool/vault_selftest.sh test integration_test/vault_auth_test.dart -d <device>
+#   tool/vault_device_test.sh run <device> --optical
 #   tool/vault_selftest.sh build apk --debug
 #   tool/vault_selftest.sh --bad-registration build apk --debug
 set -euo pipefail
@@ -17,8 +17,9 @@ if [[ "${1:-}" == "--bad-registration" ]]; then
   cfg=zigner_selftest_bad_registration
   shift
 fi
-if [[ $# -eq 0 ]]; then
-  set -- test integration_test/vault_auth_test.dart
+if [[ "${1:-}" != build ]]; then
+  echo "Build the isolated APK here. Run device tests with tool/vault_device_test.sh." >&2
+  exit 2
 fi
 
 # Cargo's encoded form separates arguments with the 0x1f unit separator.

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
 import 'package:airgapped_zcash_signer/src/rust/api/vizor.dart';
 import 'package:airgapped_zcash_signer/src/widgets/qr_camera.dart';
@@ -14,6 +14,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   int _progress = 0;
   String? _error;
   bool _finishing = false;
+  Key _cameraKey = UniqueKey();
 
   @override
   void initState() {
@@ -22,21 +23,33 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   }
 
   void _onCode(String payload) {
-    if (_finishing) return;
+    if (!mounted || _finishing) return;
     try {
       final result = receiveVizorUrPart(part_: payload);
-      if (!mounted) return;
-      setState(() {
-        _progress = result.progress.toInt();
-        _error = null;
-      });
+      final progress = result.progress.toInt();
+      if (_progress != progress || _error != null) {
+        setState(() {
+          _progress = progress;
+          _error = null;
+        });
+      }
       if (result.complete && result.cbor != null) {
         _finishing = true;
         Navigator.of(context).pop(result.cbor);
       }
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      final message = '$error';
+      if (_error != message) setState(() => _error = message);
     }
+  }
+
+  void _reset() {
+    resetVizorScan();
+    setState(() {
+      _progress = 0;
+      _error = null;
+      _cameraKey = UniqueKey();
+    });
   }
 
   @override
@@ -63,7 +76,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              QrCamera(onCode: _onCode),
+              QrCamera(key: _cameraKey, onCode: _onCode),
               IgnorePointer(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
@@ -84,9 +97,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       ),
       const SizedBox(height: 12),
       Text(
-        _progress == 0
-            ? 'Waiting for a request'
-            : 'Reading animated QR · $_progress%',
+        _progress == 0 ? 'Waiting for a request' : 'Reading animated QR · $_progress%',
         textAlign: TextAlign.center,
       ),
       const SizedBox(height: 24),
@@ -94,6 +105,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
         _error ?? 'Hold the phone steady, about 20 cm from the screen. Keep the whole QR inside the frame.',
         warning: _error != null,
       ),
+      if (_progress != 0 || _error != null)
+        TextButton(onPressed: _reset, child: const Text('Reset scan')),
     ],
   );
 }

@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
 
@@ -13,10 +13,9 @@ class QrCamera extends StatefulWidget {
 
   final ValueChanged<String> onCode;
 
-  static const permissionChannel = MethodChannel(
-    'org.zcash.zigner/camera_permission',
-  );
+  static const permissionChannel = MethodChannel('org.zcash.zigner/camera_permission');
   static const viewType = 'org.zcash.zigner/qr_camera';
+  static const maxCodeCharacters = 4296;
 
   @override
   State<QrCamera> createState() => _QrCameraState();
@@ -31,6 +30,7 @@ class _QrCameraState extends State<QrCamera> {
   MethodChannel? _camera;
   bool _hasTorch = false;
   bool _torchOn = false;
+  bool _torchPending = false;
   Map<Object?, Object?>? _stats;
 
   @override
@@ -46,10 +46,11 @@ class _QrCameraState extends State<QrCamera> {
   }
 
   Future<void> _request() async {
+    setState(() => _access = _Access.checking);
     String? status;
     try {
       status = await QrCamera.permissionChannel.invokeMethod<String>('request');
-    } on PlatformException {
+    } on Exception {
       status = null;
     }
     if (!mounted) return;
@@ -63,8 +64,7 @@ class _QrCameraState extends State<QrCamera> {
   }
 
   // Opening Settings stops Zigner, which locks the vault; the user unlocks and scans again.
-  void _openSettings() =>
-      QrCamera.permissionChannel.invokeMethod<void>('openAppSettings');
+  void _openSettings() => QrCamera.permissionChannel.invokeMethod<void>('openAppSettings');
 
   void _retry() => setState(() {
     _camera?.setMethodCallHandler(null);
@@ -74,13 +74,15 @@ class _QrCameraState extends State<QrCamera> {
     _issue = null;
     _hasTorch = false;
     _torchOn = false;
+    _torchPending = false;
+    _stats = null;
   });
 
   Future<void> _attach(int id) async {
     _camera?.setMethodCallHandler(null);
     final camera = MethodChannel('${QrCamera.viewType}/$id');
-    camera.setMethodCallHandler(_fromCamera);
     _camera = camera;
+    camera.setMethodCallHandler((call) => _fromCamera(camera, call));
     try {
       await camera.invokeMethod<void>('start');
     } on Exception {
@@ -94,16 +96,20 @@ class _QrCameraState extends State<QrCamera> {
     }
   }
 
-  Future<void> _fromCamera(MethodCall call) async {
-    if (!mounted) return;
+  Future<void> _fromCamera(MethodChannel camera, MethodCall call) async {
+    if (!mounted || _camera != camera || _access != _Access.granted) return;
     final arguments = call.arguments;
     switch (call.method) {
       case 'code':
-        if (arguments is String && arguments.isNotEmpty)
+        if (arguments is String &&
+            arguments.isNotEmpty &&
+            arguments.length <= QrCamera.maxCodeCharacters) {
           widget.onCode(arguments);
+        }
       case 'ready':
-        if (arguments is Map)
+        if (arguments is Map) {
           setState(() => _hasTorch = arguments['torch'] == true);
+        }
       case 'issue':
         setState(() => _issue = arguments is String ? arguments : null);
       case 'stats':
@@ -117,14 +123,23 @@ class _QrCameraState extends State<QrCamera> {
   }
 
   Future<void> _toggleTorch() async {
+    final camera = _camera;
+    if (camera == null || _torchPending) return;
+    setState(() => _torchPending = true);
     final on = !_torchOn;
-    bool applied;
+    var applied = false;
     try {
-      applied = await _camera?.invokeMethod<bool>('setTorch', on) ?? false;
-    } on PlatformException {
-      applied = false;
+      applied = await camera.invokeMethod<bool>('setTorch', on) ?? false;
+    } on Exception {
+      // Keep the previous torch state when the camera closes.
+    } finally {
+      if (mounted && _camera == camera) {
+        setState(() {
+          _torchPending = false;
+          if (applied) _torchOn = on;
+        });
+      }
     }
-    if (mounted && applied) setState(() => _torchOn = on);
   }
 
   @override
@@ -143,10 +158,7 @@ class _QrCameraState extends State<QrCamera> {
         ),
         if (_issue != null)
           Positioned.fill(
-            child: _Message(
-              _issue!,
-              background: SignerColors.surface.withValues(alpha: 0.85),
-            ),
+            child: _Message(_issue!, background: SignerColors.surface.withValues(alpha: 0.85)),
           ),
         if (_hasTorch && _issue == null)
           Positioned(
@@ -154,15 +166,11 @@ class _QrCameraState extends State<QrCamera> {
             bottom: 12,
             child: IconButton.filledTonal(
               tooltip: _torchOn ? 'Turn off the light' : 'Turn on the light',
-              onPressed: _toggleTorch,
-              icon: Icon(
-                _torchOn
-                    ? Icons.flashlight_off_rounded
-                    : Icons.flashlight_on_rounded,
-              ),
+              onPressed: _torchPending ? null : _toggleTorch,
+              icon: Icon(_torchOn ? Icons.flashlight_off_rounded : Icons.flashlight_on_rounded),
             ),
           ),
-        if (!kReleaseMode && _stats != null)
+        if (kDebugMode && _stats != null)
           Positioned(left: 12, top: 12, child: _Diagnostics(_stats!)),
       ],
     ),
@@ -218,10 +226,7 @@ class _Message extends StatelessWidget {
               OutlinedButton(onPressed: onPressed, child: Text(action!)),
             ],
             if (secondaryAction != null)
-              TextButton(
-                onPressed: onSecondaryPressed,
-                child: Text(secondaryAction!),
-              ),
+              TextButton(onPressed: onSecondaryPressed, child: Text(secondaryAction!)),
           ],
         ),
       ),
@@ -238,8 +243,7 @@ class _Diagnostics extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    String number(String key, int digits) =>
-        ((stats[key] as num?) ?? 0).toStringAsFixed(digits);
+    String number(String key, int digits) => ((stats[key] as num?) ?? 0).toStringAsFixed(digits);
     final readRate = (((stats['readRate'] as num?) ?? 0) * 100).round();
     return DecoratedBox(
       decoration: BoxDecoration(

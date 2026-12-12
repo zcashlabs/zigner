@@ -107,36 +107,58 @@ impl ViewKeys {
     }
 }
 
-/// The keys of the unlocked session, as validated encoded bytes.
-static SESSION: Mutex<Option<EncodedViewKeys>> = Mutex::new(None);
+/// Keys live only in the current generation. A clear invalidates loads already underway.
+struct Session {
+    generation: Option<u64>,
+    keys: Option<EncodedViewKeys>,
+}
 
-/// Replaces the session keys with `blob`, after checking that it parses. An
-/// invalid blob leaves the session unchanged.
+static SESSION: Mutex<Session> = Mutex::new(Session {
+    generation: Some(0),
+    keys: None,
+});
+
 pub(crate) fn load(blob: &[u8]) -> Result<(), ErrorCode> {
-    let encoded = Zeroizing::new(blob.to_vec());
-    // Parse on the secret thread, so the parsed scalars never sit on the
-    // caller's long-lived stack.
-    let check = Zeroizing::new(blob.to_vec());
-    crate::secure_thread::run(move || ViewKeys::parse(&check).map(|_| ()))?;
+    if blob.len() != VIEW_KEYS_BYTES {
+        return Err(ErrorCode::ViewKeys);
+    }
+    load_validated(|| {
+        let encoded = Zeroizing::new(blob.to_vec());
+        // Parsed scalars stay off the caller's long-lived stack.
+        crate::secure_thread::run(move || {
+            ViewKeys::parse(&encoded)?;
+            Ok(encoded)
+        })
+    })
+}
+
+fn load_validated(
+    validate: impl FnOnce() -> Result<EncodedViewKeys, ErrorCode>,
+) -> Result<(), ErrorCode> {
+    let generation = SESSION
+        .lock()
+        .map_err(|_| ErrorCode::Internal)?
+        .generation
+        .ok_or(ErrorCode::Internal)?;
+    let encoded = validate()?;
     let mut session = SESSION.lock().map_err(|_| ErrorCode::Internal)?;
-    *session = Some(encoded);
+    if session.generation != Some(generation) {
+        return Err(ErrorCode::Internal);
+    }
+    session.keys = Some(encoded);
     Ok(())
 }
 
-/// Wipes the session keys. A poisoned lock is recovered so that clearing
-/// always succeeds.
 pub(crate) fn clear() {
     let mut session = SESSION
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *session = None;
+    session.keys = None;
+    session.generation = session.generation.and_then(|epoch| epoch.checked_add(1));
 }
 
-/// A copy of the session keys' bytes, if the session holds any. A poisoned
-/// lock reads as no keys.
 pub(crate) fn session() -> Option<EncodedViewKeys> {
-    let session = SESSION.lock().ok()?;
-    session.as_ref().map(|blob| Zeroizing::new(blob.to_vec()))
+    SESSION.lock().ok()?.keys.clone()
 }
 
 #[cfg(test)]
@@ -207,6 +229,19 @@ pub(crate) mod tests {
             ViewKeys::parse(&[blob.to_vec(), vec![0]].concat()).err(),
             Some(ErrorCode::ViewKeys)
         );
+    }
+
+    #[test]
+    fn a_clear_during_validation_rejects_the_stale_load() {
+        let _guard = lock_session();
+        clear();
+        let encoded = ViewKeys::from_fvk(&account_fvk()).encode();
+        let stale = load_validated(|| {
+            clear();
+            Ok(encoded)
+        });
+        assert_eq!(stale, Err(ErrorCode::Internal));
+        assert!(session().is_none());
     }
 
     #[test]

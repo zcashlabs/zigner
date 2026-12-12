@@ -1,15 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
 
 /// The native vault validates each answer; Flutter cannot mark the backup complete.
 class BackupQuiz extends StatefulWidget {
-  const BackupQuiz({
-    super.key,
-    required this.questions,
-    required this.onComplete,
-  });
+  const BackupQuiz({super.key, required this.questions, required this.onComplete});
   final List<BackupQuestion> questions;
   final VoidCallback onComplete;
   @override
@@ -19,9 +15,10 @@ class BackupQuiz extends StatefulWidget {
 class _BackupQuizState extends State<BackupQuiz> {
   int _question = 0;
   bool _busy = false;
+  bool _completed = false;
   String? _message;
   Future<void> _answer(String word) async {
-    if (_busy) return;
+    if (_busy || _completed) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -29,9 +26,10 @@ class _BackupQuizState extends State<BackupQuiz> {
     try {
       final result = await const SeedVault().checkBackupWord(_question, word);
       if (!mounted) return;
-      if (result.complete) {
+      if (result.complete && result.correct) {
+        _completed = true;
         widget.onComplete();
-      } else if (result.correct) {
+      } else if (result.correct && _question + 1 < widget.questions.length) {
         setState(() => _question++);
       } else {
         setState(
@@ -47,7 +45,11 @@ class _BackupQuizState extends State<BackupQuiz> {
 
   @override
   Widget build(BuildContext context) {
-    final question = widget.questions[_question];
+    final questions = widget.questions;
+    if (questions.length != 3) {
+      return const QuietNotice('Could not load the backup check. Try again.', warning: true);
+    }
+    final question = questions[_question];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -60,9 +62,7 @@ class _BackupQuizState extends State<BackupQuiz> {
                   avatar: Icon(
                     i < _question ? Icons.check_rounded : Icons.circle_outlined,
                     size: 16,
-                    color: i <= _question
-                        ? SignerColors.mint
-                        : SignerColors.textMuted,
+                    color: i <= _question ? SignerColors.mint : SignerColors.textMuted,
                   ),
                   label: Text('${i + 1}'),
                   backgroundColor: SignerColors.surface,
@@ -93,13 +93,10 @@ class _BackupQuizState extends State<BackupQuiz> {
                       SizedBox(
                         width: (constraints.maxWidth - 12) / 2,
                         child: OutlinedButton(
-                          onPressed: _busy ? null : () => _answer(word),
+                          onPressed: _busy || _completed ? null : () => _answer(word),
                           child: Text(
                             word,
-                            style: const TextStyle(
-                              fontFamily: 'JetBrainsMono',
-                              fontSize: 14,
-                            ),
+                            style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 14),
                           ),
                         ),
                       ),

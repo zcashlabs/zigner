@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 class AnimatedUrQr extends StatefulWidget {
@@ -17,11 +17,19 @@ class AnimatedUrQr extends StatefulWidget {
 class _AnimatedUrQrState extends State<AnimatedUrQr> {
   Timer? _timer;
   int _index = 0;
+  bool _visible = false;
+  static const _frameInterval = Duration(milliseconds: 450);
+  static const _cacheFrames = 8;
+  final _encoded = <int, QrCode?>{};
 
   @override
-  void initState() {
-    super.initState();
-    _start();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible != _visible) {
+      _visible = visible;
+      _start();
+    }
   }
 
   @override
@@ -29,19 +37,18 @@ class _AnimatedUrQrState extends State<AnimatedUrQr> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.parts != widget.parts) {
       _index = 0;
+      _encoded.clear();
       _start();
     }
   }
 
   void _start() {
     _timer?.cancel();
-    if (widget.parts.length > 1) {
-      _timer = Timer.periodic(const Duration(milliseconds: 450), (_) {
-        if (mounted) {
-          setState(() => _index = (_index + 1) % widget.parts.length);
-        }
-      });
-    }
+    _timer = null;
+    if (!_visible || widget.parts.length <= 1) return;
+    _timer = Timer.periodic(_frameInterval, (_) {
+      setState(() => _index = (_index + 1) % widget.parts.length);
+    });
   }
 
   @override
@@ -53,12 +60,11 @@ class _AnimatedUrQrState extends State<AnimatedUrQr> {
   @override
   Widget build(BuildContext context) {
     if (widget.parts.isEmpty) return const Text('No QR response is available.');
+    final qr = _frame();
+    if (qr == null) return const Text('Could not display this QR response.');
     return LayoutBuilder(
       builder: (context, constraints) {
-        final size = math.min(
-          widget.size,
-          math.max(0.0, constraints.maxWidth - 24),
-        );
+        final size = math.min(widget.size, math.max(0.0, constraints.maxWidth - 24));
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -68,15 +74,13 @@ class _AnimatedUrQrState extends State<AnimatedUrQr> {
                 color: Colors.white,
                 child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: QrImageView(
-                    data: widget.parts[_index],
+                  child: QrImageView.withQr(
+                    qr: qr,
                     size: size,
                     errorCorrectionLevel: QrErrorCorrectLevel.L,
                     backgroundColor: Colors.white,
                     eyeStyle: const QrEyeStyle(color: Colors.black),
-                    dataModuleStyle: const QrDataModuleStyle(
-                      color: Colors.black,
-                    ),
+                    dataModuleStyle: const QrDataModuleStyle(color: Colors.black),
                   ),
                 ),
               ),
@@ -92,5 +96,14 @@ class _AnimatedUrQrState extends State<AnimatedUrQr> {
         );
       },
     );
+  }
+
+  QrCode? _frame() {
+    if (_encoded.containsKey(_index)) return _encoded[_index];
+    if (_encoded.length == _cacheFrames) _encoded.remove(_encoded.keys.first);
+    final text = widget.parts[_index];
+    if (text.isEmpty || text.length > 320) return _encoded[_index] = null;
+    final result = QrValidator.validate(data: text, errorCorrectionLevel: QrErrorCorrectLevel.L);
+    return _encoded[_index] = result.isValid ? result.qrCode : null;
   }
 }

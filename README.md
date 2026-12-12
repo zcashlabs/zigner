@@ -42,6 +42,8 @@ are implemented in Rust and exposed through `flutter_rust_bridge`.
 - Erase a signer only after a backup acknowledgement, typing `erase`, and
   Android authentication. Erase proves authentication with an encryption, never
   decrypts the vault, and destroys both Keystore keys and both encrypted files.
+  When cleanup is interrupted, Zigner resumes the authorized erase and blocks signer
+  access and provisioning until cleanup completes.
 - Export account 0's testnet UFVK as an animated `zcash-accounts` UR.
 - Import that watch-only account into the compatible Vizor desktop prototype.
 - Scan animated `zcash-sign-batch` requests containing compact PCZTs.
@@ -58,7 +60,8 @@ can operate while the phone is connected for development.
 ## Requirements
 
 - Linux, macOS, or Windows development host
-- Flutter SDK compatible with Dart `^3.13.5`
+- Flutter 3.50.1 with Dart 3.14.0, or a compatible Flutter SDK
+- JDK 17 for the Android build
 - Rust stable toolchain with Android targets
 - Android SDK, platform tools, NDK, and an Android 11+ device with a secure
   screen lock and authenticated hardware-backed Android Keystore
@@ -121,42 +124,56 @@ claim a production air gap while a development/debug connection is active.
 ## Build and test
 
 ```sh
+flutter pub get
 flutter analyze
 flutter test
-(cd android && ./gradlew :app:testDebugUnitTest)
-cargo test --manifest-path rust/Cargo.toml
+cargo test --locked --manifest-path rust/Cargo.toml
+cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 flutter build apk --debug
-```
-
-The debug APK is written beneath `build/app/outputs/flutter-apk/`.
-Release signing must be configured separately; release builds do not use the debug key.
-
-Before a release, and in CI, check what the release APK ships:
-
-```sh
+(cd android && ./gradlew :app:testDebugUnitTest)
+flutter build apk --profile
 tool/verify_release.sh
 ```
 
-It confirms that Gradle refuses the vault self-test settings for every build but
-the self-test debug build. It builds the release APK, then checks each ABI's
-`libsigner_core.so`: it must be the release Cargo output, re-stripping it with
-the NDK must reproduce the APK entry byte for byte, and it must contain no
-self-test hooks. Finally it checks that R8 kept `NativeSigner` and its natives
-under their own names.
+The first Flutter Android build creates the local Gradle wrapper files. Android builds use
+Gradle 9.5 and Android Gradle Plugin 9.3.1. Set `JAVA_HOME` to JDK 17 and
+`ANDROID_HOME` to the Android SDK. Release signing requires an explicitly configured key.
+The release verifier checks the merged APK manifest, checks for isolated hooks in DEX
+and native libraries, checks Gradle guards, compares each stripped native library with
+Cargo's release output, and verifies the R8 JNI keep rules.
 
-For a real authenticated vault round-trip on a connected Android phone:
+### Isolated Pixel integration suite
 
 ```sh
-tool/vault_selftest.sh test --no-pub integration_test/vault_auth_test.dart -d <device-id>
+tool/vault_device_test.sh build --optical
+tool/vault_device_test.sh run <device-id> --optical
 ```
 
-This installs **Zigner vault self-test** under the separate `.vault_test` app ID.
-It drives import and protection using a published BIP-39 test vector, then checks
-authenticated decryption against the expected seed. Approve the five Android
-authentication prompts on the phone (save, change detection, export, signing and
-unlock); the test cannot replace physical authentication.
-Start with a fresh self-test installation and uninstall that test app afterward.
-The test refuses to run against the normal Zigner app and never replaces its vault.
+The build command produces separately verified smoke, bad-registration, and authenticated
+APKs under `build/device-test/`. The runner checks the device identity and APK application
+ID before installation. It authorizes the two integration phases with a fresh run ID and
+binds the restart to the exact encrypted fixture vault saved in the start phase. Start with
+the Pixel unlocked, USB debugging already authorized,
+and the disposable `org.zcash.airgap.airgapped_zcash_signer.vault_test` package absent.
+The runner installs and cleans up only that package. The suite uses the published BIP-39
+vectors and synthetic, unfunded PCZT fixtures.
+
+Follow the instructions prefixed with `ZIGNER_DEVICE_TEST`. The flow asks for system
+authentication to save, seal, export, sign, unlock, practice backup, and erase. It also asks
+you to cancel two prompts and to press Home and reopen the app during setup export and
+after view-key repair. On the supported fingerprint dialog, `ZIGNER_AUTO_CANCEL=true`
+lets the runner cancel the two expected prompts after matching the foreground window,
+disposable package and biometric request ID. For the optical run, open
+`build/device-test/fixture-qr.html` on a second screen. Scan the **Orchard and
+Ironwood batch** for signing, then switch to **Ironwood payment** when testing review
+after the process restart. Allow camera access in the disposable app when it prompts.
+Omit `--optical` at run time to feed the same fragmented frames into the scanner widget
+and check its denied-camera UI. The host decodes the returned UR and verifies both spend
+signatures against the fixture before continuing to the restart, repair, practice and
+erase checks.
+
+See [the migration record](docs/tigerstyle.md) for flow coverage, source-format commands
+and validation evidence.
 
 ## Architecture
 
@@ -175,6 +192,9 @@ The QR protocol uses multipart URs so larger PCZTs and signature responses can
 be transferred without a network connection. Requests are resolved and parsed
 before signing; the phone derives account 0 keys for Zcash testnet and returns
 spend-authorization signatures rather than a complete transaction.
+The scanner admits up to 256 distinct mixed fountain frames per request. If it
+reports that this limit is reached, restart the Vizor animation to show the original
+frames. The scanner can still assemble the request from those frames.
 
 ## Security limitations
 

@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
 import 'account_export_screen.dart';
@@ -43,8 +44,7 @@ class ProvisionScreen extends StatefulWidget {
   State<ProvisionScreen> createState() => _ProvisionScreenState();
 }
 
-class _ProvisionScreenState extends State<ProvisionScreen>
-    with WidgetsBindingObserver {
+class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingObserver {
   static const _vault = SeedVault();
   final _phrase = TextEditingController();
   final _passphrase = TextEditingController();
@@ -61,6 +61,8 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _verified = false;
   int _epoch = 0;
   String? _error;
+  String? _actualProtection;
+  bool _connecting = false;
 
   @override
   void initState() {
@@ -71,9 +73,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final leaving =
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached;
+    final leaving = state == AppLifecycleState.paused || state == AppLifecycleState.detached;
     if (leaving && _step == _SetupStep.detect && !_busy) {
       // The signer is saved, but Android drops the pending keys when Zigner
       // leaves. Finish setup; the first review offers the repair.
@@ -100,6 +100,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     if (mounted) {
       setState(() {
         _draft = null;
+        _actualProtection = null;
         _inspection = null;
         _step = _SetupStep.choose;
         _error = null;
@@ -130,10 +131,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     final epoch = _epoch;
     try {
       final info = await _vault.inspectPhrase(text);
-      if (mounted &&
-          text == _phrase.text &&
-          epoch == _epoch &&
-          _step == _SetupStep.import) {
+      if (mounted && text == _phrase.text && epoch == _epoch && _step == _SetupStep.import) {
         setState(() {
           _inspection = info;
           _error = null;
@@ -145,19 +143,13 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       }
     } finally {
       _inspectionPending = null;
-      if (mounted &&
-          text != _phrase.text &&
-          _step == _SetupStep.import &&
-          !_busy) {
+      if (mounted && text != _phrase.text && _step == _SetupStep.import && !_busy) {
         _phraseChanged();
       }
     }
   }
 
-  Future<void> _run(
-    Future<void> Function() operation, {
-    bool authenticating = false,
-  }) async {
+  Future<void> _run(Future<void> Function() operation, {bool authenticating = false}) async {
     if (_busy) return;
     final epoch = _epoch;
     _debounce?.cancel();
@@ -180,8 +172,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
 
   bool _validPassphrase() {
     if (_usePassphrase &&
-        (_passphrase.text.isEmpty ||
-            _passphrase.text != _passphraseConfirmation.text)) {
+        (_passphrase.text.isEmpty || _passphrase.text != _passphraseConfirmation.text)) {
       setState(
         () => _error = 'Enter the same extra passphrase in both fields, or turn this option off.',
       );
@@ -194,13 +185,12 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     if (!_validPassphrase()) return;
     final epoch = _epoch;
     await _run(() async {
-      final draft = await _vault.generate(
-        passphrase: _usePassphrase ? _passphrase.text : '',
-      );
+      final draft = await _vault.generate(passphrase: _usePassphrase ? _passphrase.text : '');
       _clearInputs();
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _draft = draft;
+        _actualProtection = draft.protection;
         _step = _SetupStep.words;
         _revealed = false;
       });
@@ -211,20 +201,24 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     if (!_validPassphrase()) return;
     final epoch = _epoch;
     await _run(() async {
-      await _vault.prepareImport(
+      final protection = await _vault.prepareImportWithProtection(
         _phrase.text,
         passphrase: _usePassphrase ? _passphrase.text : '',
       );
+      if (!mounted || epoch != _epoch) return;
       _clearInputs();
-      if (mounted && epoch == _epoch) _go(_SetupStep.protect);
+      _actualProtection = protection;
+      _go(_SetupStep.protect);
     });
   }
 
   Future<void> _save() => _run(() async {
-    final pending = await _vault.save();
+    final saved = await _vault.saveWithProtection();
+    if (!mounted) return;
     _draft = null;
+    _actualProtection = saved.protection ?? _actualProtection;
     _clearInputs();
-    if (mounted) _go(pending ? _SetupStep.detect : _SetupStep.ready);
+    _go(saved.pending ? _SetupStep.detect : _SetupStep.ready);
   }, authenticating: true);
 
   Future<void> _sealViewKeys() => _run(() async {
@@ -285,34 +279,23 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     super.dispose();
   }
 
-  Widget _primary(String text, VoidCallback? action, {IconData? icon}) =>
-      FilledButton(
-        onPressed: _busy ? null : action,
-        child: _busy
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon, size: 21),
-                    const SizedBox(width: 10),
-                  ],
-                  Flexible(child: Text(text)),
-                ],
-              ),
-      );
+  Widget _primary(String text, VoidCallback? action, {IconData? icon}) => FilledButton(
+    onPressed: _busy ? null : action,
+    child: _busy
+        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+        : Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[Icon(icon, size: 21), const SizedBox(width: 10)],
+              Flexible(child: Text(text)),
+            ],
+          ),
+  );
   Widget _actions(List<Widget> children) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (_error != null) ...[
-        QuietNotice(_error!, warning: true),
-        const SizedBox(height: 12),
-      ],
+      if (_error != null) ...[QuietNotice(_error!, warning: true), const SizedBox(height: 12)],
       ...children,
     ],
   );
@@ -326,29 +309,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
   @override
   Widget build(BuildContext context) {
     final blocked = !widget.status.ready || widget.status.hasSigner;
-    if (blocked) {
-      return SignerPage(
-        title: 'One thing to fix first.',
-        description: 'Zigner needs a screen lock and authenticated hardware storage to protect your signer.',
-        footer: _actions([
-          _primary(
-            'Open security settings',
-            () => _run(_vault.openSecuritySettings),
-          ),
-          const SizedBox(height: 12),
-          OutlinedButton(
-            onPressed: widget.onRetry,
-            child: const Text('Check again'),
-          ),
-        ]),
-        children: [
-          QuietNotice(
-            widget.status.error ?? 'Your stored signer could not be opened. Keep your offline recovery backup.',
-            warning: true,
-          ),
-        ],
-      );
-    }
+    if (blocked) return _blockedPage();
     final progress = switch (_step) {
       _SetupStep.tips => 1,
       _SetupStep.words => 2,
@@ -356,54 +317,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
       _SetupStep.protect => 4,
       _ => null,
     };
-    final (title, description) = switch (_step) {
-      _SetupStep.welcome => (
-        'Sign Zcash,\ncalmly and offline.',
-        'Your keys stay on this phone. Your computer prepares a payment, you check it here, and you pass the signature back by QR code.',
-      ),
-      _SetupStep.safety => (
-        'Let’s check this\nphone is ready.',
-        'A few protections before your keys move in.',
-      ),
-      _SetupStep.choose => (
-        'How would you\nlike to start?',
-        'A new signer or a recovery phrase you already have. Both stay on this phone.',
-      ),
-      _SetupStep.tips => (
-        'Grab a pen\nand paper.',
-        'You’ll write down 24 words. They’re your way back in if this phone is lost or reset.',
-      ),
-      _SetupStep.words => (
-        'Write down these\n24 words.',
-        'Keep the numbers and words in order. Take your time; there’s no rush.',
-      ),
-      _SetupStep.verify => (
-        _verified ? 'Your backup\nlooks right.' : 'Check your\npaper backup.',
-        _verified
-            ? 'All three words match. Now let’s protect your signer on this phone.'
-            : 'Find each word on your paper, then choose it below.',
-      ),
-      _SetupStep.import => (
-        'Bring your\nrecovery phrase.',
-        'Enter your words in order, separated by spaces. Suggestions come from the word list inside Zigner.',
-      ),
-      _SetupStep.passphrase => (
-        'Did you use an\nextra passphrase?',
-        'This is an optional BIP-39 passphrase. It’s separate from your phone’s screen lock.',
-      ),
-      _SetupStep.protect => (
-        'Lock your signer\nto this phone.',
-        'Android will ask you to unlock before encrypting your signer. Your recovery words aren’t saved as a text file.',
-      ),
-      _SetupStep.detect => (
-        'One more unlock.',
-        'Zigner keeps a view-only key so it can tell your change from money you send. It cannot spend. Android asks once more to lock it away.',
-      ),
-      _SetupStep.ready => (
-        'Your signer\nis ready.',
-        'Your keys are protected on this phone. Connect to Vizor when you’re ready to make a testnet payment.',
-      ),
-    };
+    final (title, description) = _pageCopy();
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -431,359 +345,408 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     );
   }
 
-  List<Widget> _contents() => switch (_step) {
-    _SetupStep.welcome => [
+  Widget _blockedPage() => SignerPage(
+    title: 'One thing to fix first.',
+    description:
+        'Zigner needs a screen lock and authenticated hardware storage to protect your signer.',
+    footer: _actions([
+      _primary('Open security settings', () => _run(_vault.openSecuritySettings)),
       const SizedBox(height: 12),
-      SignerCard(
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            Expanded(child: _diagram(Icons.laptop_rounded, 'Vizor')),
-            const Expanded(
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.qr_code_2_rounded,
-                    size: 32,
-                    color: SignerColors.mint,
-                  ),
-                  SizedBox(height: 10),
-                  Text(
-                    'QR ONLY',
-                    style: TextStyle(fontSize: 10, letterSpacing: 1.2),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: _diagram(Icons.phone_android_rounded, 'This phone'),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 28),
-      const QuietNotice(
-        'Early testnet prototype. Don’t use it for real funds.',
+      OutlinedButton(onPressed: widget.onRetry, child: const Text('Check again')),
+    ]),
+    children: [
+      QuietNotice(
+        widget.status.error ??
+            'Your stored signer could not be opened. Keep your offline recovery backup.',
         warning: true,
       ),
     ],
-    _SetupStep.safety => [
-      SignerCard(
-        child: Column(
-          children: [
-            const InfoRow(
-              icon: Icons.lock_outline_rounded,
-              title: 'Screen lock is set',
-              detail: 'Android will ask for your fingerprint or device screen lock.',
-            ),
-            const Divider(),
-            InfoRow(
-              icon: Icons.memory_rounded,
-              title: widget.status.protectionLabel,
-              detail: 'The encryption key is protected by verified hardware.',
-            ),
-            const Divider(),
-            InfoRow(
-              icon: widget.status.internetPermission
-                  ? Icons.developer_mode_rounded
-                  : Icons.wifi_off_rounded,
-              title: widget.status.internetPermission
-                  ? 'Development connection enabled'
-                  : 'No app network permission',
-              detail: widget.status.internetPermission
-                  ? 'This debug build allows Flutter development tools. Disconnect USB and use a release build for offline use.'
-                  : 'This build exchanges requests and signatures by QR.',
-              color: widget.status.internetPermission
-                  ? SignerColors.gold
-                  : SignerColors.mint,
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 20),
-      const QuietNotice(
-        'For an offline signing session, turn on airplane mode and turn off Wi-Fi and Bluetooth.',
-      ),
-    ],
-    _SetupStep.choose => [
-      _choice(
-        Icons.add_rounded,
-        'Create a new signer',
-        'A fresh set of 24 recovery words.\nYou’ll need a pen and about five minutes.',
-        () => _go(_SetupStep.tips),
-        recommended: true,
-      ),
-      const SizedBox(height: 16),
-      _choice(
-        Icons.key_rounded,
-        'I have a recovery phrase',
-        'Restore from 12, 15, 18, 21, or 24 English recovery words.',
-        () => _go(_SetupStep.import),
-      ),
-      const SizedBox(height: 24),
-      const QuietNotice(
-        'Keep your paper backup offline. Anyone with your recovery words can control your signer.',
-      ),
-    ],
-    _SetupStep.tips => [
-      const InfoRow(
-        icon: Icons.edit_outlined,
-        title: 'Write them down by hand',
-        detail: 'Use paper. Keep every word in its numbered position.',
-      ),
-      const InfoRow(
-        icon: Icons.no_photography_outlined,
-        title: 'Skip photos and screenshots',
-        detail: 'Photos can end up in cloud backups without you noticing.',
-      ),
-      const InfoRow(
-        icon: Icons.visibility_off_outlined,
-        title: 'Find a private spot',
-        detail: 'Make sure no one can see your screen or your paper.',
-      ),
-      const SizedBox(height: 16),
-      _passphraseFields(creating: true),
-    ],
-    _SetupStep.words => [
-      if (!_revealed)
-        SignerCard(
-          child: Column(
-            children: [
-              const Icon(
-                Icons.visibility_off_outlined,
-                size: 40,
-                color: SignerColors.mint,
-              ),
-              const SizedBox(height: 16),
-              const Text('Make sure you’re somewhere private.'),
-              const SizedBox(height: 20),
-              OutlinedButton.icon(
-                onPressed: () => setState(() => _revealed = true),
-                icon: const Icon(Icons.visibility_outlined),
-                label: const Text('Reveal recovery words'),
-              ),
-            ],
-          ),
-        )
-      else ...[
-        SignerCard(
-          padding: const EdgeInsets.all(16),
-          child: LayoutBuilder(
-            builder: (context, constraints) => Wrap(
-              spacing: 12,
-              runSpacing: 16,
+  );
+
+  (String, String) _pageCopy() => switch (_step) {
+    _SetupStep.welcome => (
+      'Sign Zcash,\ncalmly and offline.',
+      'Your keys stay on this phone. Your computer prepares a payment, you check it here, and you pass the signature back by QR code.',
+    ),
+    _SetupStep.safety => (
+      'Let’s check this\nphone is ready.',
+      'A few protections before your keys move in.',
+    ),
+    _SetupStep.choose => (
+      'How would you\nlike to start?',
+      'A new signer or a recovery phrase you already have. Both stay on this phone.',
+    ),
+    _SetupStep.tips => (
+      'Grab a pen\nand paper.',
+      'You’ll write down 24 words. They’re your way back in if this phone is lost or reset.',
+    ),
+    _SetupStep.words => (
+      'Write down these\n24 words.',
+      'Keep the numbers and words in order. Take your time; there’s no rush.',
+    ),
+    _SetupStep.verify => (
+      _verified ? 'Your backup\nlooks right.' : 'Check your\npaper backup.',
+      _verified
+          ? 'All three words match. Now let’s protect your signer on this phone.'
+          : 'Find each word on your paper, then choose it below.',
+    ),
+    _SetupStep.import => (
+      'Bring your\nrecovery phrase.',
+      'Enter your words in order, separated by spaces. Suggestions come from the word list inside Zigner.',
+    ),
+    _SetupStep.passphrase => (
+      'Did you use an\nextra passphrase?',
+      'This is an optional BIP-39 passphrase. It’s separate from your phone’s screen lock.',
+    ),
+    _SetupStep.protect => (
+      'Lock your signer\nto this phone.',
+      'Android will ask you to unlock before encrypting your signer. Your recovery words aren’t saved as a text file.',
+    ),
+    _SetupStep.detect => (
+      'One more unlock.',
+      'Zigner keeps a view-only key so it can tell your change from money you send. It cannot spend. Android asks once more to lock it away.',
+    ),
+    _SetupStep.ready => (
+      'Your signer\nis ready.',
+      'Your keys are protected on this phone. Connect to Vizor when you’re ready to make a testnet payment.',
+    ),
+  };
+
+  List<Widget> _contents() => switch (_step) {
+    _SetupStep.welcome => _showWelcome(),
+    _SetupStep.safety => _showSafety(),
+    _SetupStep.choose => _showChoose(),
+    _SetupStep.tips => _showTips(),
+    _SetupStep.words => _showWords(),
+    _SetupStep.verify => _showVerify(),
+    _SetupStep.import => _showImport(),
+    _SetupStep.passphrase => _showPassphrase(),
+    _SetupStep.protect => _showProtect(),
+    _SetupStep.detect => _showDetect(),
+    _SetupStep.ready => _showReady(),
+  };
+
+  List<Widget> _showWelcome() => [
+    const SizedBox(height: 12),
+    SignerCard(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          Expanded(child: _diagram(Icons.laptop_rounded, 'Vizor')),
+          const Expanded(
+            child: Column(
               children: [
-                for (var i = 0; i < _draft!.words.length; i++)
-                  SizedBox(
-                    width: (constraints.maxWidth - 12) / 2,
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 28,
-                          child: Text(
-                            '${i + 1}'.padLeft(2, '0'),
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            _draft!.words[i],
-                            style: const TextStyle(
-                              fontFamily: 'JetBrainsMono',
-                              color: SignerColors.text,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                Icon(Icons.qr_code_2_rounded, size: 32, color: SignerColors.mint),
+                SizedBox(height: 10),
+                Text('QR ONLY', style: TextStyle(fontSize: 10, letterSpacing: 1.2)),
               ],
             ),
           ),
-        ),
-        TextButton.icon(
-          onPressed: () => setState(() => _revealed = false),
-          icon: const Icon(Icons.visibility_off_outlined, size: 18),
-          label: const Text('Hide words'),
-        ),
-      ],
-      const SizedBox(height: 16),
-      CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
-        controlAffinity: ListTileControlAffinity.leading,
-        title: const Text(
-          'I wrote down all 24 words in order.',
-          style: TextStyle(fontSize: 14),
-        ),
-        value: _written,
-        onChanged: _revealed
-            ? (v) => setState(() => _written = v ?? false)
-            : null,
+          Expanded(child: _diagram(Icons.phone_android_rounded, 'This phone')),
+        ],
       ),
-      const QuietNotice(
-        'Leaving the app discards this unsaved setup. Your recovery words are never backed up to the cloud.',
+    ),
+    const SizedBox(height: 28),
+    const QuietNotice('Early testnet prototype. Don’t use it for real funds.', warning: true),
+  ];
+
+  List<Widget> _showSafety() => [
+    SignerCard(
+      child: Column(
+        children: [
+          const InfoRow(
+            icon: Icons.lock_outline_rounded,
+            title: 'Screen lock is set',
+            detail: 'Android will ask for your fingerprint or device screen lock.',
+          ),
+          const Divider(),
+          InfoRow(
+            icon: Icons.memory_rounded,
+            title: widget.status.protectionLabel,
+            detail: 'Available hardware protection. Zigner verifies the signer key separately.',
+          ),
+          const Divider(),
+          InfoRow(
+            icon: widget.status.internetPermission
+                ? Icons.developer_mode_rounded
+                : Icons.wifi_off_rounded,
+            title: widget.status.internetPermission
+                ? 'Development connection enabled'
+                : 'No app network permission',
+            detail: widget.status.internetPermission
+                ? 'This debug build allows Flutter development tools. Disconnect USB and use a release build for offline use.'
+                : 'This build exchanges requests and signatures by QR.',
+            color: widget.status.internetPermission ? SignerColors.gold : SignerColors.mint,
+          ),
+        ],
       ),
-    ],
-    _SetupStep.verify =>
-      _verified
-          ? [
-              const Padding(
-                padding: EdgeInsets.all(32),
-                child: Icon(
-                  Icons.check_circle_outline_rounded,
-                  color: SignerColors.mint,
-                  size: 72,
-                ),
-              ),
-              const QuietNotice(
-                'Keep your paper somewhere safe. You’ll need it to recover your signer on another device.',
-              ),
-            ]
-          : [
-              BackupQuiz(
-                questions: _draft!.questions,
-                onComplete: () => setState(() => _verified = true),
-              ),
-            ],
-    _SetupStep.import => [
-      _secretField(_phrase, 'Recovery phrase', multiline: true),
-      const SizedBox(height: 12),
-      Text(
-        _inspection == null
-            ? '12, 15, 18, 21, or 24 words · English BIP-39'
-            : '${_inspection!.count} words · ${_inspection!.valid ? 'Checksum looks right' : 'Keep entering or check your words'}',
-        style: TextStyle(
-          fontSize: 12,
-          color: _inspection?.valid == true
-              ? SignerColors.mint
-              : SignerColors.textMuted,
-        ),
-      ),
-      if (_inspection?.suggestions.isNotEmpty == true) ...[
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
+    ),
+    const SizedBox(height: 20),
+    const QuietNotice(
+      'For an offline signing session, turn on airplane mode and turn off Wi-Fi and Bluetooth.',
+    ),
+  ];
+
+  List<Widget> _showChoose() => [
+    _choice(
+      Icons.add_rounded,
+      'Create a new signer',
+      'A fresh set of 24 recovery words.\nYou’ll need a pen and about five minutes.',
+      () => _go(_SetupStep.tips),
+      recommended: true,
+    ),
+    const SizedBox(height: 16),
+    _choice(
+      Icons.key_rounded,
+      'I have a recovery phrase',
+      'Restore from 12, 15, 18, 21, or 24 English recovery words.',
+      () => _go(_SetupStep.import),
+    ),
+    const SizedBox(height: 24),
+    const QuietNotice(
+      'Keep your paper backup offline. Anyone with your recovery words can control your signer.',
+    ),
+  ];
+
+  List<Widget> _showTips() => [
+    const InfoRow(
+      icon: Icons.edit_outlined,
+      title: 'Write them down by hand',
+      detail: 'Use paper. Keep every word in its numbered position.',
+    ),
+    const InfoRow(
+      icon: Icons.no_photography_outlined,
+      title: 'Skip photos and screenshots',
+      detail: 'Photos can end up in cloud backups without you noticing.',
+    ),
+    const InfoRow(
+      icon: Icons.visibility_off_outlined,
+      title: 'Find a private spot',
+      detail: 'Make sure no one can see your screen or your paper.',
+    ),
+    const SizedBox(height: 16),
+    _passphraseFields(creating: true),
+  ];
+
+  List<Widget> _showWords() => [
+    if (!_revealed)
+      SignerCard(
+        child: Column(
           children: [
-            for (final word in _inspection!.suggestions)
-              ActionChip(
-                label: Text(
-                  word,
-                  style: const TextStyle(
-                    fontFamily: 'JetBrainsMono',
-                    fontSize: 12,
+            const Icon(Icons.visibility_off_outlined, size: 40, color: SignerColors.mint),
+            const SizedBox(height: 16),
+            const Text('Make sure you’re somewhere private.'),
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              onPressed: () => setState(() => _revealed = true),
+              icon: const Icon(Icons.visibility_outlined),
+              label: const Text('Reveal recovery words'),
+            ),
+          ],
+        ),
+      )
+    else ...[
+      SignerCard(
+        padding: const EdgeInsets.all(16),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Wrap(
+            spacing: 12,
+            runSpacing: 16,
+            children: [
+              for (var i = 0; i < _draft!.words.length; i++)
+                SizedBox(
+                  width: (constraints.maxWidth - 12) / 2,
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 28,
+                        child: Text(
+                          '${i + 1}'.padLeft(2, '0'),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          _draft!.words[i],
+                          style: const TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            color: SignerColors.text,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                onPressed: () {
-                  final value = _phrase.text.replaceFirst(
-                    RegExp(r'\S+$'),
-                    '$word ',
-                  );
-                  _phrase.value = TextEditingValue(
-                    text: value,
-                    selection: TextSelection.collapsed(offset: value.length),
-                  );
-                },
-              ),
-          ],
+            ],
+          ),
         ),
-      ],
-      const SizedBox(height: 24),
-      const QuietNotice(
-        'Type only on this phone. Zigner turns off keyboard suggestions and learning for this field.',
+      ),
+      TextButton.icon(
+        onPressed: () => setState(() => _revealed = false),
+        icon: const Icon(Icons.visibility_off_outlined, size: 18),
+        label: const Text('Hide words'),
       ),
     ],
-    _SetupStep.passphrase => [
-      QuietNotice(
-        '${_inspection?.count ?? ''} recovery words · checksum checked',
+    const SizedBox(height: 16),
+    CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      title: const Text('I wrote down all 24 words in order.', style: TextStyle(fontSize: 14)),
+      value: _written,
+      onChanged: _revealed ? (v) => setState(() => _written = v ?? false) : null,
+    ),
+    const QuietNotice(
+      'Leaving the app discards this unsaved setup. Your recovery words are never backed up to the cloud.',
+    ),
+  ];
+
+  List<Widget> _showVerify() => _verified
+      ? [
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Icon(Icons.check_circle_outline_rounded, color: SignerColors.mint, size: 72),
+          ),
+          const QuietNotice(
+            'Keep your paper somewhere safe. You’ll need it to recover your signer on another device.',
+          ),
+        ]
+      : [
+          BackupQuiz(
+            questions: _draft!.questions,
+            onComplete: () => setState(() => _verified = true),
+          ),
+        ];
+
+  List<Widget> _showImport() => [
+    _secretField(_phrase, 'Recovery phrase', multiline: true),
+    const SizedBox(height: 12),
+    Text(
+      _inspection == null
+          ? '12, 15, 18, 21, or 24 words · English BIP-39'
+          : '${_inspection!.count} words · ${_inspection!.valid ? 'Checksum looks right' : 'Keep entering or check your words'}',
+      style: TextStyle(
+        fontSize: 12,
+        color: _inspection?.valid == true ? SignerColors.mint : SignerColors.textMuted,
       ),
-      const SizedBox(height: 20),
-      _passphraseFields(creating: false),
-    ],
-    _SetupStep.protect => [
-      const Padding(
-        padding: EdgeInsets.all(20),
-        child: Icon(Icons.memory_rounded, color: SignerColors.mint, size: 72),
-      ),
-      SignerCard(
-        child: Column(
-          children: [
-            InfoRow(
-              icon: Icons.security_outlined,
-              title: widget.status.protectionLabel,
-              detail: 'Protects the encryption key. Recovery and signing material briefly enters app memory when needed.',
+    ),
+    if (_inspection?.suggestions.isNotEmpty == true) ...[
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        children: [
+          for (final word in _inspection!.suggestions)
+            ActionChip(
+              label: Text(word, style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12)),
+              onPressed: () {
+                final value = _phrase.text.replaceFirst(RegExp(r'\S+$'), '$word ');
+                _phrase.value = TextEditingValue(
+                  text: value,
+                  selection: TextSelection.collapsed(offset: value.length),
+                );
+              },
             ),
-            const InfoRow(
-              icon: Icons.lock_outline,
-              title: 'Encrypted on this device',
-              detail: 'AES-256-GCM storage, with fresh Android authentication for each unlock.',
-            ),
-            const InfoRow(
-              icon: Icons.cloud_off_outlined,
-              title: 'No cloud backup',
-              detail: 'Your paper is your recovery backup. Zigner excludes the vault from Android backups.',
-            ),
-            const InfoRow(
-              icon: Icons.call_split_rounded,
-              title: 'Change detection',
-              detail: 'A view-only key, locked the same way, lets Zigner label your change. Setting it up takes one extra unlock.',
-            ),
-          ],
-        ),
-      ),
-    ],
-    _SetupStep.detect => [
-      const Padding(
-        padding: EdgeInsets.all(20),
-        child: Icon(
-          Icons.call_split_rounded,
-          color: SignerColors.mint,
-          size: 72,
-        ),
-      ),
-      const SignerCard(
-        child: Column(
-          children: [
-            InfoRow(
-              icon: Icons.check_circle_outline_rounded,
-              title: 'Your signer is saved',
-              detail:
-                  'This step only adds change detection. Nothing is signed.',
-            ),
-            InfoRow(
-              icon: Icons.visibility_outlined,
-              title: 'View-only',
-              detail: 'The key can recognise payments to this account. It cannot spend, and it never leaves Zigner.',
-            ),
-          ],
-        ),
+        ],
       ),
     ],
-    _SetupStep.ready => [
-      const Padding(
-        padding: EdgeInsets.all(24),
-        child: Icon(
-          Icons.check_circle_outline_rounded,
-          size: 80,
-          color: SignerColors.mint,
-        ),
+    const SizedBox(height: 24),
+    const QuietNotice(
+      'Type only on this phone. Zigner turns off keyboard suggestions and learning for this field.',
+    ),
+  ];
+
+  List<Widget> _showPassphrase() => [
+    QuietNotice('${_inspection?.count ?? ''} recovery words · checksum checked'),
+    const SizedBox(height: 20),
+    _passphraseFields(creating: false),
+  ];
+
+  List<Widget> _showProtect() => [
+    const Padding(
+      padding: EdgeInsets.all(20),
+      child: Icon(Icons.memory_rounded, color: SignerColors.mint, size: 72),
+    ),
+    SignerCard(
+      child: Column(
+        children: [
+          InfoRow(
+            icon: Icons.security_outlined,
+            title: _actualProtectionLabel,
+            detail: 'Protects the encryption key. Recovery and signing material briefly enters app memory when needed.',
+          ),
+          const InfoRow(
+            icon: Icons.lock_outline,
+            title: 'Encrypted on this device',
+            detail: 'AES-256-GCM storage, with fresh Android authentication for each unlock.',
+          ),
+          const InfoRow(
+            icon: Icons.cloud_off_outlined,
+            title: 'No cloud backup',
+            detail: 'Your paper is your recovery backup. Zigner excludes the vault from Android backups.',
+          ),
+          const InfoRow(
+            icon: Icons.call_split_rounded,
+            title: 'Change detection',
+            detail: 'A view-only key, locked the same way, lets Zigner label your change. Setting it up takes one extra unlock.',
+          ),
+        ],
       ),
-      SignerCard(
-        child: InfoRow(
-          icon: Icons.key_outlined,
-          title: 'Main account',
-          detail: 'Zcash Testnet · ${widget.status.protectionLabel}',
-        ),
+    ),
+  ];
+
+  List<Widget> _showDetect() => [
+    const Padding(
+      padding: EdgeInsets.all(20),
+      child: Icon(Icons.call_split_rounded, color: SignerColors.mint, size: 72),
+    ),
+    const SignerCard(
+      child: Column(
+        children: [
+          InfoRow(
+            icon: Icons.check_circle_outline_rounded,
+            title: 'Your signer is saved',
+            detail: 'This step only adds change detection. Nothing is signed.',
+          ),
+          InfoRow(
+            icon: Icons.visibility_outlined,
+            title: 'View-only',
+            detail: 'The key can recognise payments to this account. It cannot spend, and it never leaves Zigner.',
+          ),
+        ],
       ),
-    ],
-  };
+    ),
+  ];
+
+  List<Widget> _showReady() => [
+    const Padding(
+      padding: EdgeInsets.all(24),
+      child: Icon(Icons.check_circle_outline_rounded, size: 80, color: SignerColors.mint),
+    ),
+    SignerCard(
+      child: InfoRow(
+        icon: Icons.key_outlined,
+        title: 'Main account',
+        detail: 'Zcash Testnet · $_actualProtectionLabel',
+      ),
+    ),
+  ];
+
+  String get _actualProtectionLabel => _actualProtection == null
+      ? 'Signer key protection will be verified'
+      : VaultStatus.labelForProtection(_actualProtection);
+
+  void _connect() {
+    if (_connecting) return;
+    _connecting = true;
+    final navigator = Navigator.of(context);
+    // The gate must own the session while the export route is on top.
+    widget.onProvisioned();
+    unawaited(navigator.push<void>(VaultRoute(builder: (_) => const AccountExportScreen())));
+  }
+
   List<Widget> _footer() => switch (_step) {
     _SetupStep.welcome => [
-      _primary(
-        'Get started',
-        () => _go(_SetupStep.safety),
-        icon: Icons.arrow_forward_rounded,
-      ),
+      _primary('Get started', () => _go(_SetupStep.safety), icon: Icons.arrow_forward_rounded),
     ],
     _SetupStep.safety => [_primary('Continue', () => _go(_SetupStep.choose))],
     _SetupStep.choose => [],
@@ -823,47 +786,25 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                         }),
                   child: const Text('Skip backup check · debug only'),
                 ),
-              TextButton(
-                onPressed: _busy ? null : _back,
-                child: const Text('See my words again'),
-              ),
+              TextButton(onPressed: _busy ? null : _back, child: const Text('See my words again')),
             ],
     _SetupStep.import => [
-      _primary(
-        'Continue',
-        _inspection?.valid == true ? () => _go(_SetupStep.passphrase) : null,
-      ),
+      _primary('Continue', _inspection?.valid == true ? () => _go(_SetupStep.passphrase) : null),
     ],
     _SetupStep.passphrase => [
       _primary(
-        _usePassphrase
-            ? 'Continue with passphrase'
-            : 'Continue without passphrase',
+        _usePassphrase ? 'Continue with passphrase' : 'Continue without passphrase',
         _prepareImport,
       ),
     ],
-    _SetupStep.protect => [
-      _primary('Unlock to protect', _save, icon: Icons.fingerprint_rounded),
-    ],
+    _SetupStep.protect => [_primary('Unlock to protect', _save, icon: Icons.fingerprint_rounded)],
     _SetupStep.detect => [
-      _primary(
-        'Unlock to finish',
-        _sealViewKeys,
-        icon: Icons.fingerprint_rounded,
-      ),
+      _primary('Unlock to finish', _sealViewKeys, icon: Icons.fingerprint_rounded),
     ],
     _SetupStep.ready => [
-      _primary('Connect to Vizor', () async {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => const AccountExportScreen()),
-        );
-        if (mounted) widget.onProvisioned();
-      }, icon: Icons.qr_code_2_rounded),
+      _primary('Connect to Vizor', _connect, icon: Icons.qr_code_2_rounded),
       const SizedBox(height: 8),
-      TextButton(
-        onPressed: widget.onProvisioned,
-        child: const Text('I’ll do this later'),
-      ),
+      TextButton(onPressed: widget.onProvisioned, child: const Text('I’ll do this later')),
     ],
   };
   Widget _diagram(IconData icon, String text) => Column(
@@ -877,10 +818,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         child: Icon(icon, size: 32, color: SignerColors.mint),
       ),
       const SizedBox(height: 12),
-      Text(
-        text,
-        style: const TextStyle(fontSize: 13, color: SignerColors.text),
-      ),
+      Text(text, style: const TextStyle(fontSize: 13, color: SignerColors.text)),
     ],
   );
   Widget _choice(
@@ -894,9 +832,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(22),
       side: BorderSide(
-        color: recommended
-            ? SignerColors.mint.withValues(alpha: .5)
-            : SignerColors.border,
+        color: recommended ? SignerColors.mint.withValues(alpha: .5) : SignerColors.border,
       ),
     ),
     clipBehavior: Clip.antiAlias,
@@ -914,30 +850,18 @@ class _ProvisionScreenState extends State<ProvisionScreen>
                 if (recommended)
                   const Text(
                     'RECOMMENDED',
-                    style: TextStyle(
-                      color: SignerColors.mint,
-                      fontSize: 10,
-                      letterSpacing: 1,
-                    ),
+                    style: TextStyle(color: SignerColors.mint, fontSize: 10, letterSpacing: 1),
                   ),
               ],
             ),
             const SizedBox(height: 20),
-            Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall
-                  ?.copyWith(fontSize: 20),
-            ),
+            Text(title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontSize: 20)),
             const SizedBox(height: 10),
             Text(detail, style: const TextStyle(fontSize: 14, height: 1.6)),
             const SizedBox(height: 16),
             const Align(
               alignment: Alignment.centerRight,
-              child: Icon(
-                Icons.arrow_forward_rounded,
-                size: 20,
-                color: SignerColors.mint,
-              ),
+              child: Icon(Icons.arrow_forward_rounded, size: 20, color: SignerColors.mint),
             ),
           ],
         ),
@@ -952,10 +876,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
           creating ? 'Add an extra passphrase' : 'I used an extra passphrase',
           style: const TextStyle(fontSize: 15),
         ),
-        subtitle: const Text(
-          'Optional · advanced',
-          style: TextStyle(fontSize: 12),
-        ),
+        subtitle: const Text('Optional · advanced', style: TextStyle(fontSize: 12)),
         value: _usePassphrase,
         onChanged: _busy
             ? null
@@ -969,11 +890,7 @@ class _ProvisionScreenState extends State<ProvisionScreen>
         const SizedBox(height: 12),
         _secretField(_passphrase, 'Extra passphrase', obscure: true),
         const SizedBox(height: 12),
-        _secretField(
-          _passphraseConfirmation,
-          'Confirm extra passphrase',
-          obscure: true,
-        ),
+        _secretField(_passphraseConfirmation, 'Confirm extra passphrase', obscure: true),
         const SizedBox(height: 16),
         const QuietNotice(
           'Every passphrase opens a different signer. There’s no wrong-passphrase warning or reset. Back it up separately from your words.',
@@ -1003,18 +920,8 @@ class _ProvisionScreenState extends State<ProvisionScreen>
     keyboardType: TextInputType.visiblePassword,
     textCapitalization: TextCapitalization.none,
     maxLength: multiline ? 1024 : 256,
-    style: const TextStyle(
-      fontFamily: 'JetBrainsMono',
-      fontSize: 14,
-      height: 1.8,
-    ),
-    inputFormatters: multiline
-        ? null
-        : [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
-    decoration: InputDecoration(
-      labelText: label,
-      alignLabelWithHint: true,
-      counterText: '',
-    ),
+    style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 14, height: 1.8),
+    inputFormatters: multiline ? null : [FilteringTextInputFormatter.deny(RegExp(r'[\r\n]'))],
+    decoration: InputDecoration(labelText: label, alignLabelWithHint: true, counterText: ''),
   );
 }

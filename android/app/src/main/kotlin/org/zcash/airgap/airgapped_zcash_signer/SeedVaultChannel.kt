@@ -1,9 +1,8 @@
 package org.zcash.airgap.airgapped_zcash_signer
 
 import android.app.KeyguardManager
-import android.content.pm.PackageManager
 import android.content.Intent
-import android.provider.Settings
+import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
@@ -11,6 +10,7 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -23,7 +23,6 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.concurrent.Executors
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -31,58 +30,95 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 
 /**
- * All key operations run off the UI thread; every encrypt/decrypt is bound to a
- * CryptoObject. Export and signing decrypt the vault and pass the plaintext
- * straight to Rust ([NativeSigner]); only viewing-key QR parts and signatures
- * come back, so the seed never reaches Flutter.
+ * All key operations run off the UI thread; every encrypt/decrypt is bound to a CryptoObject.
+ * Export and signing decrypt the vault and pass the plaintext straight to Rust ([NativeSigner]);
+ * only viewing-key QR parts and signatures come back, so the seed never reaches Flutter.
  *
- * Change detection keeps account 0's incoming viewing keys in a second file
- * under a second auth-per-use key. Unlocking decrypts only that file, never
- * the seed, and loads the keys into Rust; Flutter never sees them. Without
- * the file, unlocking proves authorization as before and reviews are
- * unlabelled.
+ * Change detection keeps account 0's incoming viewing keys in a second file under a second
+ * auth-per-use key. Unlocking decrypts only that file, never the seed, and loads the keys into
+ * Rust; Flutter never sees them. Without the file, unlocking proves authorization as before and
+ * reviews are unlabelled.
  */
 internal class SeedVaultChannel(
     private val activity: MainActivity,
     messenger: BinaryMessenger,
     private val native: NativeSignerApi = ProductionNativeSigner,
+    private val createEntropy: () -> ByteArray = {
+        ByteArray(32).also { SecureRandom().nextBytes(it) }
+    },
 ) : MethodChannel.MethodCallHandler {
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    // One reserved operation plus at most one coalesced lifecycle cleanup.
+    private val worker =
+        java.util.concurrent.ThreadPoolExecutor(
+            1,
+            1,
+            0,
+            java.util.concurrent.TimeUnit.MILLISECONDS,
+            java.util.concurrent.ArrayBlockingQueue(3),
+            { run -> Thread(run, "zigner-vault") },
+        )
+    private val cleanupQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private val channel = MethodChannel(messenger, NAME, VaultMethodCodec())
-    private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    private val store
+        get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
     private val file = AtomicFile(File(activity.noBackupFilesDir, "signer-v1.vault"))
+    private val eraseMarker = AtomicFile(File(activity.noBackupFilesDir, "signer-v1.erase"))
     private val viewFile = AtomicFile(File(activity.noBackupFilesDir, "signer-v1.viewkeys"))
-    private val material = SeedMaterial(activity.resources.openRawResource(R.raw.bip39_english)
-        .bufferedReader().use { it.readLines() })
-    private var draft: ByteArray? = null
-    /** Viewing keys derived at setup or repair, waiting to be sealed. Treated like [draft]. */
-    private var pendingViewKeys: ByteArray? = null
-    private var challenge = emptyList<Int>()
-    private var backupConfirmed = false
-    private var debugBackupSkipped = false
-    private var verifiedAnswers = 0
-    private var practicing = false
-    private var generated = false
-    private val metadata = activity.getSharedPreferences("zigner-vault-metadata", android.content.Context.MODE_PRIVATE)
+    private val material =
+        SeedMaterial(
+            activity.resources.openRawResource(R.raw.bip39_english).bufferedReader().use {
+                it.readLines()
+            }
+        )
+
+    private val drafts = VaultDrafts()
+    private val metadata =
+        activity.getSharedPreferences("zigner-vault-metadata", android.content.Context.MODE_PRIVATE)
+    private val eraseCoordinator =
+        EraseCoordinator(
+            markerExists = { eraseMarker.hasCommittedData() },
+            persistMarker = { writeAtomically(eraseMarker, byteArrayOf(1)) },
+            verifyMarker = { check(eraseMarker.readBounded(1).contentEquals(byteArrayOf(1))) },
+            removeMarker = { deleteVaultFile(eraseMarker) },
+            deleteArtifacts =
+                listOf(
+                    { deleteKey(ALIAS) },
+                    { deleteKey(VIEW_ALIAS) },
+                    { deleteVaultFile(file) },
+                    { deleteVaultFile(viewFile) },
+                    { if (nativeReady) native.clearViewKeys() },
+                    drafts::clearDraft,
+                ),
+            clearMetadata = { check(metadata.edit().clear().commit()) },
+        )
+
     @Volatile private var nativeReady = false
     @Volatile private var backgrounded = false
-    private val gate = OperationGate(
-        clock = SystemClock::elapsedRealtime,
-        schedule = { delay, task -> main.postDelayed(task, delay) },
-        authorizationEndedSignal = { opId, authorized ->
-            channel.invokeMethod("authorizationEnded", mapOf("opId" to opId, "authorized" to authorized))
-        },
-        dispatch = ::runAuthorized,
-    )
-    private val seedWorker = SeedWorker(
-        decrypt = { authorized, ciphertext -> VaultCipher.completeAuthorized(authorized as Cipher, ciphertext) },
-        native = native,
-        clock = SystemClock::elapsedRealtime,
-        failureMessage = ::seedFailure,
-    )
-    /** Work to run after authorization, by operation id. Worker-thread writes, read on the worker. */
-    private val authorizedWork = java.util.concurrent.ConcurrentHashMap<Int, (Any) -> Outcome>()
+    private val gate =
+        OperationGate(
+            clock = SystemClock::elapsedRealtime,
+            schedule = { delay, task -> main.postDelayed(task, delay) },
+            authorizationEndedSignal = { opId, authorized ->
+                channel.invokeMethod(
+                    "authorizationEnded",
+                    mapOf("opId" to opId, "authorized" to authorized),
+                )
+            },
+            dispatch = ::runAuthorized,
+            cancelScheduled = main::removeCallbacks,
+            onComplete = { op -> if (op.authenticated && backgrounded) queueCleanup() },
+        )
+    private val seedWorker =
+        SeedWorker(
+            decrypt = { authorized, ciphertext ->
+                VaultCipher.completeAuthorized(authorized as Cipher, ciphertext)
+            },
+            native = native,
+            clock = SystemClock::elapsedRealtime,
+            failureMessage = ::seedFailure,
+        )
 
     init {
         channel.setMethodCallHandler(this)
@@ -90,21 +126,31 @@ internal class SeedVaultChannel(
         worker.execute { nativeReady = probeNative() }
     }
 
-    private fun probeNative(): Boolean = try {
-        native.abiVersion() == BuildConfig.EXPECTED_NATIVE_ABI
-    } catch (_: Throwable) {
-        false
-    }
+    private fun probeNative(): Boolean =
+        try {
+            native.abiVersion() == BuildConfig.EXPECTED_NATIVE_ABI
+        } catch (_: Throwable) {
+            false
+        }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        val op = gate.reserve(call.method, call.argument<Int>("opId"), ChannelReply(result))
+        val arguments = call.arguments as? Map<*, *>
+        val opId = arguments?.get("opId") as? Int
+        if (call.method == "vaultOperationState") {
+            val recoveryId = arguments?.get("recoveryId") as? Int
+            if (recoveryId != null) gate.recoverReply(recoveryId, opId, ::clearAfterVaultWork)
+            result.success(gate.state())
+            return
+        }
+        val op = gate.reserve(call.method, opId, ChannelReply(result))
         if (op == null) {
             result.error("BUSY", "Finish or cancel the Android authentication first.", null)
             return
         }
         worker.execute {
             try {
-                handle(op, call)
+                if (op.admissible(SystemClock.elapsedRealtime())) handle(op, call)
+                else finish(op, Outcome.Interrupted)
             } catch (error: Throwable) {
                 finish(op, failure(error))
             }
@@ -113,339 +159,538 @@ internal class SeedVaultChannel(
 
     private fun handle(op: Operation, call: MethodCall) {
         when (call.method) {
-            "selfTestApplicationId" -> {
-                userCheck(BuildConfig.BUILD_TYPE == "debug" && BuildConfig.DEBUG &&
-                    activity.packageName == "org.zcash.airgap.airgapped_zcash_signer.vault_test") {
-                    "Vault authentication tests require the isolated debug application."
-                }
-                succeed(op, activity.packageName)
-            }
-            "status" -> {
-                val exists = file.baseFile.exists()
-                try {
-                    requireDeviceLock()
-                    val info = keyInfo(key(create = !exists))
-                    verifyKey(info)
-                    succeed(op, mapOf("hasSigner" to exists, "ready" to true,
-                        "protection" to protection(info),
-                        "changeDetection" to (exists && viewKeyPrecheck() is ViewKeyPrecheck.State.Ready),
-                        "backupChecked" to metadata.getBoolean("backupChecked", false),
-                        "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
-                } catch (e: Exception) {
-                    succeed(op, mapOf("hasSigner" to exists, "ready" to false,
-                        "protection" to "unavailable", "error" to VaultMessages.safe(e),
-                        "backupChecked" to metadata.getBoolean("backupChecked", false),
-                        "internetPermission" to (activity.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)))
-                }
-            }
-            "generate" -> {
-                requireEmptyVault()
-                requireDeviceLock()
-                verifyKey(keyInfo(key(create = true)))
-                clearDraft()
-                val entropy = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                try {
-                    val words = material.mnemonic(entropy)
-                    draft = material.pack(entropy, call.argument<String>("passphrase") ?: "")
-                    challenge = words.indices.toMutableList().also {
-                        java.util.Collections.shuffle(it, SecureRandom())
-                    }.take(3).sorted()
-                    generated = true
-                    succeed(op, mapOf("words" to words, "challenge" to challenge,
-                        "questions" to material.questions(entropy, challenge)))
-                } finally { entropy.fill(0) }
-            }
-            "inspectPhrase" -> succeed(op, material.inspect(call.argument<String>("mnemonic") ?: ""))
-            "checkBackupWord" -> {
-                val payload = draft ?: throw VaultUserError("Your backup check expired. Start again.")
-                val index = call.argument<Int>("question") ?: -1
-                userRequire(index == verifiedAnswers && index in challenge.indices) { "Answer the current backup question." }
-                val entropy = payload.copyOfRange(1, 1 + (payload[0].toInt() and 255))
-                try {
-                    val correct = material.mnemonic(entropy)[challenge[index]] == call.argument<String>("word")
-                    if (correct) verifiedAnswers++
-                    val complete = verifiedAnswers == 3
-                    if (complete) {
-                        backupConfirmed = true
-                        if (practicing) {
-                            userCheck(metadata.edit().putBoolean("backupChecked", true).commit()) { "Could not record your backup check." }
-                            clearDraft()
-                        }
-                    }
-                    succeed(op, mapOf("correct" to correct, "complete" to complete))
-                } finally { entropy.fill(0) }
-            }
-            "restartBackupCheck" -> {
-                userCheck(generated && draft != null) { "Generate your recovery phrase first." }
-                verifiedAnswers = 0
-                backupConfirmed = false
-                debugBackupSkipped = false
-                succeed(op, null)
-            }
-            "skipBackupCheckForDebug" -> {
-                BackupPolicy.requireDebugSkipAllowed(BuildConfig.BUILD_TYPE, BuildConfig.DEBUG)
-                requireEmptyVault()
-                userCheck(generated && draft != null && !practicing) { "Generate your recovery phrase first." }
-                debugBackupSkipped = true
-                succeed(op, null)
-            }
-            "openSecuritySettings" -> main.post {
-                val outcome = try {
-                    activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)); Outcome.Success(null)
-                } catch (e: Exception) { failure(e) }
-                gate.complete(op, outcome)
-            }
-            "prepareImport" -> {
-                requireEmptyVault()
-                requireDeviceLock()
-                verifyKey(keyInfo(key(create = true)))
-                clearDraft()
-                val entropy = material.entropy(call.argument<String>("mnemonic") ?: "")
-                try { draft = material.pack(entropy, call.argument<String>("passphrase") ?: "") }
-                finally { entropy.fill(0) }
-                backupConfirmed = true
-                succeed(op, null)
-            }
-            "confirmBackup" -> {
-                val payload = draft ?: throw VaultUserError("Generate your recovery phrase first.")
-                val entropy = payload.copyOfRange(1, 1 + (payload[0].toInt() and 255))
-                try {
-                    val words = material.mnemonic(entropy)
-                    val answers = call.argument<List<String>>("answers") ?: emptyList()
-                    backupConfirmed = challenge.size == 3 && answers.size == 3 &&
-                        challenge.indices.all { answers[it].trim().lowercase(java.util.Locale.ROOT) == words[challenge[it]] }
-                    userRequire(backupConfirmed) { "Those words do not match. Check your written backup and try again." }
-                    succeed(op, null)
-                } finally { entropy.fill(0) }
-            }
-            "discardDraft" -> { clearDraft(); succeed(op, null) }
-            "save" -> {
-                requireEmptyVault()
-                BackupPolicy.requireCanSave(backupConfirmed, debugBackupSkipped, BuildConfig.BUILD_TYPE, BuildConfig.DEBUG)
-                userCheck(draft != null) { "Your setup session expired. Start again." }
-                requireDeviceLock()
-                val key = key(create = true)
-                verifyKey(keyInfo(key))
-                // Change detection is optional: a device that cannot make the
-                // second key still saves the signer, with detection off.
-                val viewKeyReady = try {
-                    deleteViewKeys() // Leftovers of an earlier signer.
-                    verifyKey(keyInfo(viewKey(create = true)))
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-                val cipher = VaultCipher.encrypt(key)
-                authenticate(op, cipher, "Protect your signer") { authorized ->
-                    requireEmptyVault()
-                    val payload = draft ?: throw VaultUserError("Setup expired.")
-                    val encrypted = VaultCipher.completeAuthorized(authorized, payload)
-                    val envelope = VaultEnvelope.encode(authorized.iv, encrypted)
-                    writeAtomically(file, envelope)
-                    // Nonsecret UI metadata is never used to authorize a vault operation.
-                    userCheck(metadata.edit().putBoolean("backupChecked", generated && backupConfirmed).commit()) { "Signer saved; could not record setup details. Reopen Zigner." }
-                    // The vault is committed; deriving the viewing keys may fail
-                    // without undoing it. The native zeroes the payload.
-                    val derived = if (viewKeyReady && nativeReady) {
-                        try { NativeResults.viewKeys(native.deriveViewKeys(payload, 0)) } catch (_: Throwable) { null }
-                    } else null
-                    clearDraft()
-                    pendingViewKeys = derived
-                    mapOf("changeDetection" to if (derived != null) "pending" else "unavailable")
-                }
-            }
-            "sealViewKeys" -> {
-                // The second step of setup or repair: one prompt authorizes one
-                // encryption of the pending keys under the viewing key.
-                userCheck(pendingViewKeys != null) { SEAL_EXPIRED }
-                userCheck(file.baseFile.exists()) { "No signer is stored on this device." }
-                requireDeviceLock()
-                if (viewFile.baseFile.exists()) deleteViewKeys()
-                val key = viewKey(create = true)
-                verifyKey(keyInfo(key))
-                authenticate(op, VaultCipher.sealViewKeys(key), "Turn on change detection") { authorized ->
-                    val keys = pendingViewKeys ?: throw VaultUserError(SEAL_EXPIRED)
-                    try {
-                        val encrypted = VaultCipher.completeAuthorized(authorized, keys, ViewKeyEnvelope.aad)
-                        writeAtomically(viewFile, ViewKeyEnvelope.encode(authorized.iv, encrypted))
-                        // Label reviews in this session too, without another unlock.
-                        if (nativeReady) try { native.loadViewKeys(keys) } catch (_: Throwable) {}
-                    } finally {
-                        keys.fill(0)
-                        pendingViewKeys = null
-                    }
-                    null
-                }
-            }
-            "prepareViewKeys" -> {
-                // Repair, first step: decrypt the vault (like export) and derive
-                // the viewing keys. They wait in Kotlin for "sealViewKeys".
-                userCheck(nativeReady && probeNative()) { NativeErrors.NOT_READY }
-                val checked = precheck()
-                if (viewKeyPrecheck() !is ViewKeyPrecheck.State.Ready) deleteViewKeys()
-                val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
-                val job = SeedJob.DeriveViewKeys { keys -> pendingViewKeys?.fill(0); pendingViewKeys = keys }
-                authorizedWork[op.id] = { authorized -> seedWorker.run(op, authorized, checked.ciphertext, job) }
-                prompt(op, cipher, "Turn on change detection")
-            }
-            "unlock" -> {
-                // Unlock gates only the UI, so it never decrypts the vault. With
-                // change detection on, the prompt authorizes a decryption of the
-                // viewing-key file with its own key, which cannot open the vault.
-                // Otherwise it proves a fresh authorization of the vault key with
-                // an encryption.
-                val checked = precheck()
-                val view = if (nativeReady && probeNative()) viewKeyPrecheck() else null
-                if (view is ViewKeyPrecheck.State.Damaged) deleteViewKeys()
-                // A fault on the viewing key must never block unlocking: the
-                // vault is separate, so fall back to the proof path.
-                val viewCipher = (view as? ViewKeyPrecheck.State.Ready)?.let {
-                    try {
-                        VaultCipher.openViewKeys(it.key, it.iv)
-                    } catch (_: KeyPermanentlyInvalidatedException) {
-                        // Android invalidated the viewing key: turn detection off.
-                        deleteViewKeys()
-                        null
-                    } catch (_: Exception) {
-                        null // Possibly transient: keep the file for the next unlock.
-                    }
-                }
-                if (view is ViewKeyPrecheck.State.Ready && viewCipher != null) {
-                    authenticate(op, viewCipher, "Unlock your signer") { authorized ->
-                        val keys = try {
-                            VaultCipher.completeAuthorized(authorized, view.ciphertext, ViewKeyEnvelope.aad)
-                        } catch (_: AEADBadTagException) {
-                            deleteViewKeys()
-                            throw VaultUserError(VIEW_KEYS_DAMAGED)
-                        } catch (_: Exception) {
-                            // Fail this unlock once; the next takes the proof path.
-                            deleteViewKeys()
-                            throw VaultUserError(NativeErrors.message(NativeErrors.VIEWKEYS))
-                        }
+            "selfTestApplicationId" -> selfTestApplicationId(op)
+            "status" -> status(op)
+            "generate" -> generate(op, call)
+            "inspectPhrase" ->
+                succeed(op, material.inspect(call.argument<String>("mnemonic") ?: ""))
+            "checkBackupWord" -> checkBackupWord(op, call)
+            "restartBackupCheck" -> restartBackupCheck(op)
+            "skipBackupCheckForDebug" -> skipBackupCheck(op)
+            "openSecuritySettings" ->
+                main.post {
+                    val outcome =
                         try {
-                            native.loadViewKeys(keys)
-                        } catch (_: Throwable) {
-                            deleteViewKeys()
-                            throw VaultUserError(NativeErrors.message(NativeErrors.VIEWKEYS))
-                        } finally {
-                            keys.fill(0)
+                            activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                            Outcome.Success(null)
+                        } catch (e: Exception) {
+                            failure(e)
                         }
-                        mapOf("changeDetection" to true)
-                    }
-                } else {
-                    authenticate(op, VaultCipher.forPrompt(call.method, checked.key, checked.iv), "Unlock your signer") { authorized ->
-                        VaultCipher.completeAuthProof(authorized)
-                        mapOf("changeDetection" to false)
-                    }
+                    gate.complete(op, outcome)
                 }
+            "prepareImport" -> prepareImport(op, call)
+            "confirmBackup" -> confirmBackup(op, call)
+            "discardDraft" -> {
+                drafts.clearDraft()
+                succeed(op, null)
             }
-            "erase" -> {
-                userRequire(call.argument<String>("confirmation") == "erase") { "Type erase to confirm." }
-                val checked = precheck()
-                // Erase needs proof of a fresh authorization, not the seed: like unlock,
-                // the prompt authorizes an encryption and the vault is never decrypted.
-                authenticate(op, VaultCipher.forPrompt(call.method, checked.key, checked.iv), "Erase this signer") { authorized ->
-                    VaultCipher.completeAuthProof(authorized)
-                    // Destroy the vault key first: any remaining ciphertext is unusable.
-                    // Every step runs even if an earlier one fails.
-                    EraseSteps.run(listOf(
-                        EraseSteps.Step(required = true) { store.deleteEntry(ALIAS) },
-                        EraseSteps.Step(required = false) { store.deleteEntry(VIEW_ALIAS) },
-                        EraseSteps.Step(required = true) { file.delete(); check(!file.baseFile.exists()) },
-                        EraseSteps.Step(required = false) { viewFile.delete() },
-                        EraseSteps.Step(required = false) { metadata.edit().clear().commit() },
-                        EraseSteps.Step(required = false) { clearViewKeySession() },
-                        EraseSteps.Step(required = false) { clearDraft() },
-                    ))
-                    null
-                }
+            "save" -> save(op)
+            "sealViewKeys" -> sealViewKeys(op)
+            "prepareViewKeys" -> prepareViewKeys(op, call)
+            "unlock" -> unlock(op, call)
+            "erase" -> erase(op, call)
+            "finishErase" -> {
+                eraseCoordinator.resume()
+                succeed(op, null)
             }
-            "practiceBackup" -> {
-                val checked = precheck()
-                val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
-                authenticate(op, cipher, "Check your paper backup") { authorized ->
-                    val plaintext = VaultCipher.completeAuthorized(authorized, checked.ciphertext)
-                    try {
-                        clearDraft()
-                        val size = plaintext[0].toInt() and 255
-                        userRequire(size in 16..32 && size % 4 == 0 && plaintext.size >= size + 1) { "Invalid signer data." }
-                        val entropy = plaintext.copyOfRange(1, size + 1)
-                        try {
-                            draft = material.pack(entropy, "")
-                            practicing = true
-                            challenge = material.mnemonic(entropy).indices.toMutableList().also {
-                                java.util.Collections.shuffle(it, SecureRandom())
-                            }.take(3).sorted()
-                            mapOf("questions" to material.questions(entropy, challenge))
-                        } finally { entropy.fill(0) }
-                    } finally { plaintext.fill(0) }
-                }
-            }
-            "exportAccount", "signBatch" -> {
-                // Readiness first: no prompt if the signing component cannot run.
-                userCheck(nativeReady && probeNative()) { NativeErrors.NOT_READY }
-                val request = if (call.method == "signBatch") signRequest(call) else null
-                val checked = precheck()
-                val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
-                val title = if (request == null) "Export viewing key" else "Sign this request"
-                val job = if (request == null) SeedJob.Export else SeedJob.Sign(request)
-                authorizedWork[op.id] = { authorized -> seedWorker.run(op, authorized, checked.ciphertext, job) }
-                prompt(op, cipher, title)
-            }
+            "practiceBackup" -> practiceBackup(op, call)
+            "exportAccount",
+            "signBatch" -> exportOrSign(op, call)
             else -> finish(op, Outcome.NotImplemented)
         }
     }
 
-    /** Validates the non-secret signing request before any prompt. */
-    private fun signRequest(call: MethodCall): SignRequest {
-        val cbor = call.argument<ByteArray>("cbor")
-        userRequire(cbor != null && cbor.size in 1..MAX_BATCH_CBOR_BYTES) { "This signing request could not be read. Scan it again." }
-        val digest = call.argument<String>("requestDigest")
-        userRequire(digest != null && digest.matches(DIGEST_HEX)) { "This signing request could not be read. Scan it again." }
-        val reviewDigest = call.argument<String>("reviewDigest")
-        userRequire(reviewDigest != null && reviewDigest.matches(DIGEST_HEX)) { "This signing request could not be read. Scan it again." }
-        return SignRequest(cbor!!.copyOf(), hexBytes(digest!!), hexBytes(reviewDigest!!))
+    private fun selfTestApplicationId(op: Operation) {
+        userCheck(
+            BuildConfig.BUILD_TYPE == "debug" &&
+                BuildConfig.DEBUG &&
+                activity.packageName == "org.zcash.airgap.airgapped_zcash_signer.vault_test"
+        ) {
+            "Vault authentication tests require the isolated debug application."
+        }
+        succeed(op, activity.packageName)
     }
 
-    private fun hexBytes(hex: String) = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    private fun status(op: Operation) {
+        try {
+            eraseCoordinator.resume()
+        } catch (e: Exception) {
+            succeed(
+                op,
+                mapOf(
+                    "hasSigner" to file.hasCommittedData(),
+                    "ready" to false,
+                    "erasePending" to eraseCoordinator.isPending(),
+                    "error" to
+                        if (e is ErasePending) ErasePending.MESSAGE else VaultMessages.safe(e),
+                ),
+            )
+            return
+        }
+        val exists = file.hasCommittedData()
+        try {
+            requireDeviceLock()
+            val info =
+                if (exists || store.containsAlias(ALIAS)) keyInfo(key(create = false))
+                else probeProtection()
+            verifyKey(info)
+            succeed(
+                op,
+                mapOf(
+                    "hasSigner" to exists,
+                    "ready" to true,
+                    "protection" to protection(info),
+                    "changeDetection" to
+                        (exists && viewKeyPrecheck() is ViewKeyPrecheck.State.Ready),
+                    "backupChecked" to (exists && metadata.getBoolean("backupChecked", false)),
+                    "internetPermission" to
+                        (activity.checkSelfPermission(android.Manifest.permission.INTERNET) ==
+                            PackageManager.PERMISSION_GRANTED),
+                ),
+            )
+        } catch (e: Exception) {
+            succeed(
+                op,
+                mapOf(
+                    "hasSigner" to exists,
+                    "ready" to false,
+                    "protection" to "unavailable",
+                    "error" to VaultMessages.safe(e),
+                    "backupChecked" to (exists && metadata.getBoolean("backupChecked", false)),
+                    "internetPermission" to
+                        (activity.checkSelfPermission(android.Manifest.permission.INTERNET) ==
+                            PackageManager.PERMISSION_GRANTED),
+                ),
+            )
+        }
+    }
 
-    private fun viewKeyPrecheck(): ViewKeyPrecheck.State<SecretKey> = ViewKeyPrecheck.run(
-        exists = { viewFile.baseFile.exists() },
-        length = { viewFile.baseFile.length() },
-        readFully = { viewFile.readFully() },
-        verifiedKey = { viewKey(create = false).also { verifyKey(keyInfo(it)) } },
-    )
+    private fun generate(op: Operation, call: MethodCall) {
+        requireEmptyVault()
+        requireDeviceLock()
+        val protection = vaultKeyProtection()
+        drafts.clearDraft()
+        val entropy = createEntropy()
+        try {
+            check(entropy.size == 32)
+            val words = material.mnemonic(entropy)
+            val challenge = material.challenge(words.size)
+            val questions = material.questions(entropy, challenge)
+            val payload = material.pack(entropy, call.argument<String>("passphrase") ?: "")
+            drafts.draft = Draft(DraftKind.GENERATED, payload, challenge)
+            succeed(
+                op,
+                mapOf(
+                    "words" to words,
+                    "challenge" to challenge,
+                    "questions" to questions,
+                    "protection" to protection,
+                ),
+            )
+        } finally {
+            entropy.fill(0)
+        }
+    }
+
+    private fun checkBackupWord(op: Operation, call: MethodCall) {
+        val current =
+            drafts.draft ?: throw VaultUserError("Your backup check expired. Start again.")
+        val index = call.argument<Int>("question") ?: -1
+        userRequire(index == current.verifiedAnswers && index in current.challenge.indices) {
+            "Answer the current backup question."
+        }
+        val entropy = material.unpackEntropy(current.payload)
+        try {
+            val word = call.argument<String>("word")
+            val correct = word == material.mnemonic(entropy)[current.challenge[index]]
+            val complete = correct && index + 1 == SeedMaterial.QUESTION_COUNT
+            if (complete && current.kind == DraftKind.PRACTICE) {
+                userCheck(metadata.edit().putBoolean("backupChecked", true).commit()) {
+                    "Could not record your backup check."
+                }
+                drafts.clearDraft()
+            } else if (correct) {
+                current.verifiedAnswers++
+            }
+            succeed(op, mapOf("correct" to correct, "complete" to complete))
+        } finally {
+            entropy.fill(0)
+        }
+    }
+
+    private fun generatedDraft(): Draft =
+        drafts.draft?.takeIf { it.kind == DraftKind.GENERATED }
+            ?: throw VaultUserError("Generate your recovery phrase first.")
+
+    private fun restartBackupCheck(op: Operation) {
+        val current = generatedDraft()
+        current.verifiedAnswers = 0
+        current.debugSkipped = false
+        succeed(op, null)
+    }
+
+    private fun skipBackupCheck(op: Operation) {
+        BackupPolicy.requireDebugSkipAllowed(BuildConfig.BUILD_TYPE, BuildConfig.DEBUG)
+        requireEmptyVault()
+        generatedDraft().debugSkipped = true
+        succeed(op, null)
+    }
+
+    private fun prepareImport(op: Operation, call: MethodCall) {
+        requireEmptyVault()
+        drafts.clearDraft()
+        val entropy = material.entropy(call.argument<String>("mnemonic") ?: "")
+        try {
+            requireDeviceLock()
+            val payload = material.pack(entropy, call.argument<String>("passphrase") ?: "")
+            try {
+                val protection = vaultKeyProtection()
+                drafts.draft = Draft(DraftKind.IMPORTED, payload)
+                succeed(op, mapOf("protection" to protection))
+            } finally {
+                if (drafts.draft?.payload !== payload) payload.fill(0)
+            }
+        } finally {
+            entropy.fill(0)
+        }
+    }
+
+    private fun confirmBackup(op: Operation, call: MethodCall) {
+        val current = generatedDraft()
+        val answers = call.argument<List<*>>("answers") ?: emptyList<Any>()
+        val entropy = material.unpackEntropy(current.payload)
+        try {
+            val words = material.mnemonic(entropy)
+            val confirmed =
+                answers.size == current.challenge.size &&
+                    current.challenge.indices.all { index ->
+                        val answer = answers[index] as? String
+                        answer != null &&
+                            answer.length <= 32 &&
+                            answer.trim().lowercase(java.util.Locale.ROOT) ==
+                                words[current.challenge[index]]
+                    }
+            current.verifiedAnswers = if (confirmed) SeedMaterial.QUESTION_COUNT else 0
+            userRequire(confirmed) {
+                "Those words do not match. Check your written backup and try again."
+            }
+            succeed(op, null)
+        } finally {
+            entropy.fill(0)
+        }
+    }
+
+    private fun save(op: Operation) {
+        requireEmptyVault()
+        val current =
+            drafts.draft ?: throw VaultUserError("Your setup session expired. Start again.")
+        userCheck(current.kind != DraftKind.PRACTICE) { "Your setup session expired. Start again." }
+        BackupPolicy.requireCanSave(
+            current.readyToSave,
+            current.debugSkipped,
+            BuildConfig.BUILD_TYPE,
+            BuildConfig.DEBUG,
+        )
+        requireDeviceLock()
+        val key = key(create = true)
+        val info = keyInfo(key)
+        verifyKey(info)
+        val protection = protection(info)
+        // Change detection is optional: a device that cannot make the
+        // second key still saves the signer, with detection off.
+        val viewKeyReady =
+            try {
+                deleteViewKeys() // Leftovers of an earlier signer.
+                verifyKey(keyInfo(viewKey(create = true)))
+                true
+            } catch (_: Exception) {
+                false
+            }
+        val cipher = VaultCipher.encrypt(key)
+        authenticate(op, cipher, "Protect your signer") { authorized ->
+            requireEmptyVault()
+            userCheck(drafts.draft === current) { "Setup expired." }
+            val payload = current.payload
+            val encrypted = VaultCipher.completeAuthorized(authorized, payload)
+            val envelope = VaultEnvelope.encode(authorized.iv, encrypted)
+            // A failed metadata write must leave save retryable. Status ignores metadata
+            // for a vault that did not commit.
+            userCheck(
+                metadata.edit().putBoolean("backupChecked", current.answersVerified).commit()
+            ) {
+                "Could not record setup details. Try again."
+            }
+            writeAtomically(file, envelope)
+            // The vault is committed; deriving the viewing keys may fail
+            // without undoing it. The native zeroes the payload.
+            val derived =
+                if (viewKeyReady && nativeReady) {
+                    try {
+                        NativeResults.viewKeys(native.deriveViewKeys(payload, 0))
+                    } catch (_: Throwable) {
+                        null
+                    }
+                } else null
+            drafts.clearDraft()
+            drafts.pendingViewKeys = derived
+            mapOf(
+                "changeDetection" to if (derived != null) "pending" else "unavailable",
+                "protection" to protection,
+            )
+        }
+    }
+
+    private fun sealViewKeys(op: Operation) {
+        // The second step of setup or repair: one prompt authorizes one
+        // encryption of the pending keys under the viewing key.
+        eraseCoordinator.requireNoPendingErase()
+        userCheck(drafts.pendingViewKeys != null) { SEAL_EXPIRED }
+        userCheck(file.hasCommittedData()) { "No signer is stored on this device." }
+        requireDeviceLock()
+        if (viewKeyPrecheck() is ViewKeyPrecheck.State.Damaged) deleteViewKeys()
+        val key = viewKey(create = true)
+        verifyKey(keyInfo(key))
+        authenticate(op, VaultCipher.sealViewKeys(key), "Turn on change detection") { authorized ->
+            val keys = drafts.pendingViewKeys ?: throw VaultUserError(SEAL_EXPIRED)
+            try {
+                val encrypted =
+                    VaultCipher.completeAuthorized(authorized, keys, ViewKeyEnvelope.aad)
+                writeAtomically(viewFile, ViewKeyEnvelope.encode(authorized.iv, encrypted))
+                // Label reviews in this session too, without another unlock.
+                if (nativeReady)
+                    try {
+                        native.loadViewKeys(keys)
+                    } catch (_: Throwable) {}
+            } finally {
+                keys.fill(0)
+                drafts.pendingViewKeys = null
+            }
+            null
+        }
+    }
+
+    private fun prepareViewKeys(op: Operation, call: MethodCall) {
+        // Repair, first step: decrypt the vault (like export) and derive
+        // the viewing keys. They wait in Kotlin for "sealViewKeys".
+        userCheck(nativeReady && probeNative()) { NativeErrors.NOT_READY }
+        val checked = precheck()
+        val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
+        val job = SeedJob.DeriveViewKeys { keys ->
+            drafts.pendingViewKeys?.fill(0)
+            drafts.pendingViewKeys = keys
+        }
+        op.authorizedWork.set { authorized ->
+            seedWorker.run(op, authorized, checked.ciphertext, job)
+        }
+        prompt(op, cipher, "Turn on change detection")
+    }
+
+    private fun unlock(op: Operation, call: MethodCall) {
+        // Unlock gates only the UI, so it never decrypts the vault. With
+        // change detection on, the prompt authorizes a decryption of the
+        // viewing-key file with its own key, which cannot open the vault.
+        // Otherwise it proves a fresh authorization of the vault key with
+        // an encryption.
+        val checked = precheck()
+        val view = if (nativeReady && probeNative()) viewKeyPrecheck() else null
+        if (view is ViewKeyPrecheck.State.Damaged) deleteViewKeys()
+        // A fault on the viewing key must never block unlocking: the
+        // vault is separate, so fall back to the proof path.
+        val viewCipher =
+            (view as? ViewKeyPrecheck.State.Ready)?.let {
+                try {
+                    VaultCipher.openViewKeys(it.key, it.iv)
+                } catch (_: KeyPermanentlyInvalidatedException) {
+                    // Android invalidated the viewing key: turn detection off.
+                    deleteViewKeys()
+                    null
+                } catch (_: Exception) {
+                    null // Possibly transient: keep the file for the next unlock.
+                }
+            }
+        if (view is ViewKeyPrecheck.State.Ready && viewCipher != null) {
+            authenticate(op, viewCipher, "Unlock your signer") { authorized ->
+                val keys =
+                    try {
+                        VaultCipher.completeAuthorized(
+                            authorized,
+                            view.ciphertext,
+                            ViewKeyEnvelope.aad,
+                        )
+                    } catch (_: AEADBadTagException) {
+                        deleteViewKeys()
+                        throw VaultUserError(VIEW_KEYS_DAMAGED)
+                    } catch (_: Exception) {
+                        // Fail this unlock once; the next takes the proof path.
+                        deleteViewKeys()
+                        throw VaultUserError(NativeErrors.message(NativeErrors.VIEWKEYS))
+                    }
+                try {
+                    if (!op.admissible(SystemClock.elapsedRealtime())) return@authenticate null
+                    native.loadViewKeys(keys)
+                } catch (error: Throwable) {
+                    val code = NativeErrors.code(error)
+                    if (code == NativeErrors.VIEWKEYS) deleteViewKeys() else clearViewKeySession()
+                    throw VaultUserError(NativeErrors.message(code))
+                } finally {
+                    keys.fill(0)
+                }
+                mapOf("changeDetection" to true)
+            }
+        } else {
+            authenticate(
+                op,
+                VaultCipher.forPrompt(call.method, checked.key, checked.iv),
+                "Unlock your signer",
+            ) { authorized ->
+                VaultCipher.completeAuthProof(authorized)
+                mapOf("changeDetection" to false)
+            }
+        }
+    }
+
+    private fun erase(op: Operation, call: MethodCall) {
+        userRequire(call.argument<String>("confirmation") == "erase") { "Type erase to confirm." }
+        if (eraseCoordinator.resume()) {
+            succeed(op, null)
+            return
+        }
+        val checked = precheck()
+        val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
+        authenticate(op, cipher, "Erase this signer") { authorized ->
+            VaultCipher.completeAuthProof(authorized)
+            eraseCoordinator.beginAuthorized()
+            null
+        }
+    }
+
+    private fun deleteKey(alias: String) {
+        val keyStore = store
+        keyStore.deleteEntry(alias)
+        check(!keyStore.containsAlias(alias))
+    }
+
+    private fun deleteVaultFile(target: AtomicFile) {
+        target.delete()
+        target.baseFile.requireNoVaultArtifacts()
+    }
+
+    private fun practiceBackup(op: Operation, call: MethodCall) {
+        val checked = precheck()
+        val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
+        authenticate(op, cipher, "Check your paper backup") { authorized ->
+            val plaintext = VaultCipher.completeAuthorized(authorized, checked.ciphertext)
+            try {
+                drafts.clearDraft()
+                val entropy = material.unpackEntropy(plaintext)
+                try {
+                    val challenge = material.challenge(entropy.size * 3 / 4)
+                    val questions = material.questions(entropy, challenge)
+                    drafts.draft = Draft(DraftKind.PRACTICE, material.pack(entropy, ""), challenge)
+                    mapOf("questions" to questions)
+                } finally {
+                    entropy.fill(0)
+                }
+            } finally {
+                plaintext.fill(0)
+            }
+        }
+    }
+
+    private fun exportOrSign(op: Operation, call: MethodCall) {
+        // Readiness first: no prompt if the signing component cannot run.
+        userCheck(nativeReady && probeNative()) { NativeErrors.NOT_READY }
+        val request = if (call.method == "signBatch") signRequest(call) else null
+        val checked = precheck()
+        val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
+        val title = if (request == null) "Export viewing key" else "Sign this request"
+        val job = if (request == null) SeedJob.Export else SeedJob.Sign(request)
+        op.authorizedWork.set { authorized ->
+            seedWorker.run(op, authorized, checked.ciphertext, job)
+        }
+        prompt(op, cipher, title)
+    }
+
+    /** Validates the non-secret signing request before any prompt. */
+    private fun signRequest(call: MethodCall): SignRequest {
+        val cbor = call.argument<ByteArray>("cbor") ?: throw VaultUserError(INVALID_REQUEST)
+        userRequire(cbor.size in 1..MAX_BATCH_CBOR_BYTES) { INVALID_REQUEST }
+        val digest = digestBytes(call, "requestDigest")
+        val actual = java.security.MessageDigest.getInstance("SHA-256").digest(cbor)
+        userRequire(java.security.MessageDigest.isEqual(digest, actual)) { INVALID_REQUEST }
+        return SignRequest(cbor, digest, digestBytes(call, "reviewDigest"))
+    }
+
+    private fun digestBytes(call: MethodCall, field: String): ByteArray {
+        val hex = call.argument<String>(field) ?: throw VaultUserError(INVALID_REQUEST)
+        userRequire(hex.length == 64 && DIGEST_HEX.matches(hex)) { INVALID_REQUEST }
+        return ByteArray(32) { index ->
+            ((hex[index * 2].digitToInt(16) shl 4) or hex[index * 2 + 1].digitToInt(16)).toByte()
+        }
+    }
+
+    private fun viewKeyPrecheck(): ViewKeyPrecheck.State<SecretKey> =
+        ViewKeyPrecheck.run(
+            exists = { viewFile.hasCommittedData() },
+            length = { viewFile.committedLength() },
+            readFully = { viewFile.readBounded(ViewKeyEnvelope.FILE_BYTES) },
+            verifiedKey = {
+                (store.getKey(VIEW_ALIAS, null) as? SecretKey)?.also { verifyKey(keyInfo(it)) }
+            },
+        )
 
     /**
-     * Turns change detection off: the file, its key and the session keys.
-     * Repair (or the next setup) creates fresh ones.
+     * Turns change detection off: the file, its key and the session keys. Repair (or the next
+     * setup) creates fresh ones.
      */
     private fun deleteViewKeys() {
-        try { viewFile.delete() } catch (_: Exception) {}
-        try { store.deleteEntry(VIEW_ALIAS) } catch (_: Exception) {}
+        try {
+            viewFile.delete()
+        } catch (_: Exception) {}
+        try {
+            store.deleteEntry(VIEW_ALIAS)
+        } catch (_: Exception) {}
         clearViewKeySession()
     }
 
     private fun clearViewKeySession() {
-        if (nativeReady) try { native.clearViewKeys() } catch (_: Throwable) {}
+        if (nativeReady)
+            try {
+                native.clearViewKeys()
+            } catch (_: Throwable) {}
     }
 
     private fun writeAtomically(target: AtomicFile, bytes: ByteArray) {
         val stream = target.startWrite()
-        try { stream.write(bytes); target.finishWrite(stream) }
-        catch (e: Exception) { target.failWrite(stream); throw e }
+        try {
+            stream.write(bytes)
+            stream.fd.sync()
+            target.finishWrite(stream)
+        } catch (error: Exception) {
+            target.failWrite(stream)
+            throw error
+        }
+        // Android's AtomicFile can log a failed rename without throwing.
+        check(target.readBounded(bytes.size).contentEquals(bytes))
     }
 
-    private fun precheck(): VaultPrecheck.Checked<SecretKey> = VaultPrecheck.run(
-        exists = { file.baseFile.exists() },
-        requireDeviceLock = ::requireDeviceLock,
-        verifiedKey = { key(create = false).also { verifyKey(keyInfo(it)) } },
-        length = { file.baseFile.length() },
-        readFully = { file.readFully() },
-    )
+    private fun precheck(): VaultPrecheck.Checked<SecretKey> =
+        VaultPrecheck.run(
+            exists = {
+                eraseCoordinator.requireNoPendingErase()
+                file.hasCommittedData()
+            },
+            requireDeviceLock = ::requireDeviceLock,
+            verifiedKey = { key(create = false).also { verifyKey(keyInfo(it)) } },
+            length = { file.committedLength() },
+            readFully = { file.readBounded(VaultPrecheck.MAX_VAULT_BYTES.toInt()) },
+        )
 
     private fun requireEmptyVault() {
-        userCheck(!file.baseFile.exists()) { "A signer already exists. It will not be overwritten." }
+        eraseCoordinator.requireNoPendingErase()
+        userCheck(!file.hasCommittedData()) {
+            "A signer already exists. It will not be overwritten."
+        }
     }
 
     private fun requireDeviceLock() {
@@ -454,106 +699,177 @@ internal class SeedVaultChannel(
         }
     }
 
-    /** The vault key. It is never created while a vault file exists. */
-    private fun key(create: Boolean): SecretKey = key(ALIAS, create && !file.baseFile.exists()) {
-        "The signer encryption key is unavailable. Restore from your offline backup."
+    private fun vaultKeyProtection(): String {
+        val info = keyInfo(key(create = true))
+        verifyKey(info)
+        return protection(info)
     }
+
+    private fun probeProtection(): KeyInfo {
+        try {
+            return keyInfo(key(PROBE_ALIAS, mayCreate = true) { "Seed protection is unavailable." })
+        } finally {
+            store.deleteEntry(PROBE_ALIAS)
+        }
+    }
+
+    /** The vault key. It is never created while a vault file exists. */
+    private fun key(create: Boolean): SecretKey =
+        key(ALIAS, create && !file.hasCommittedData()) {
+            "The signer encryption key is unavailable. Restore from your offline backup."
+        }
 
     /** The viewing-key file's key, with the same protection as the vault key. */
-    private fun viewKey(create: Boolean): SecretKey = key(VIEW_ALIAS, create && !viewFile.baseFile.exists()) {
-        "Change detection is off on this phone."
-    }
+    private fun viewKey(create: Boolean): SecretKey =
+        key(VIEW_ALIAS, create && !viewFile.hasCommittedData()) {
+            "Change detection is off on this phone."
+        }
 
     private fun key(alias: String, mayCreate: Boolean, unavailable: () -> String): SecretKey {
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let {
+            return it
+        }
         userCheck(mayCreate, unavailable)
         fun generate(strongBox: Boolean): SecretKey {
-            val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setKeySize(256)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true)
-                .setUserAuthenticationRequired(true)
-                .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
-                .setIsStrongBoxBacked(strongBox)
+            val spec =
+                KeyGenParameterSpec.Builder(
+                        alias,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                    .setKeySize(256)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .setUserAuthenticationRequired(true)
+                    .setUserAuthenticationParameters(
+                        0,
+                        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                    )
+                    .setIsStrongBoxBacked(strongBox)
             // Android 12–14 have documented unlocked-device-key bugs. Authentication still
             // applies on those releases; add the extra lock-state constraint on Android 15+.
             if (Build.VERSION.SDK_INT >= 35) spec.setUnlockedDeviceRequired(true)
-            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-                init(spec.build()); generateKey()
-            }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                .run {
+                    init(spec.build())
+                    generateKey()
+                }
         }
-        val key = if (activity.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) {
-            try { generate(true) } catch (_: StrongBoxUnavailableException) { generate(false) }
-        } else generate(false)
-        try { verifyKey(keyInfo(key)) } catch (e: Exception) { store.deleteEntry(alias); throw e }
+        val key =
+            if (
+                activity.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+            ) {
+                try {
+                    generate(true)
+                } catch (_: StrongBoxUnavailableException) {
+                    generate(false)
+                }
+            } else generate(false)
+        try {
+            verifyKey(keyInfo(key))
+        } catch (e: Exception) {
+            store.deleteEntry(alias)
+            throw e
+        }
         return key
     }
 
-    private fun keyInfo(key: SecretKey): KeyInfo = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
-        .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+    private fun keyInfo(key: SecretKey): KeyInfo =
+        SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
+            .getKeySpec(key, KeyInfo::class.java) as KeyInfo
 
     @Suppress("DEPRECATION")
     private fun verifyKey(info: KeyInfo) {
-        val hardware = if (Build.VERSION.SDK_INT >= 31) {
-            info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX ||
-                info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-        } else info.isInsideSecureHardware
-        userCheck(hardware && info.keySize == 256 && info.isUserAuthenticationRequired &&
-            info.userAuthenticationType == (KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL) &&
-            info.isUserAuthenticationRequirementEnforcedBySecureHardware &&
-            info.userAuthenticationValidityDurationSeconds <= 0) {
+        val hardware =
+            if (Build.VERSION.SDK_INT >= 31) {
+                info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX ||
+                    info.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
+            } else info.isInsideSecureHardware
+        userCheck(
+            hardware &&
+                info.keySize == 256 &&
+                info.isUserAuthenticationRequired &&
+                info.userAuthenticationType ==
+                    (KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL) &&
+                info.isUserAuthenticationRequirementEnforcedBySecureHardware &&
+                info.userAuthenticationValidityDurationSeconds <= 0
+        ) {
             "This device cannot provide authenticated hardware-backed seed protection."
         }
     }
 
-    private fun protection(info: KeyInfo): String = if (Build.VERSION.SDK_INT >= 31 &&
-        info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX) "strongbox" else "tee"
+    private fun protection(info: KeyInfo): String =
+        if (
+            Build.VERSION.SDK_INT >= 31 &&
+                info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+        )
+            "strongbox"
+        else "tee"
 
     /** Shows the system prompt for a method other than export or signing. */
     private fun authenticate(op: Operation, cipher: Cipher, title: String, work: (Cipher) -> Any?) {
-        authorizedWork[op.id] = { authorized -> Outcome.Success(work(authorized as Cipher)) }
+        op.authorizedWork.set { authorized -> Outcome.Success(work(authorized as Cipher)) }
         prompt(op, cipher, title)
     }
 
     /**
-     * The prompt's cancellation signal and callback belong to [op]: a callback
-     * for an operation that is no longer current does nothing, so a late error
-     * from an old prompt can never affect a newer one.
+     * The prompt's cancellation signal and callback belong to [op]: a callback for an operation
+     * that is no longer current does nothing, so a late error from an old prompt can never affect a
+     * newer one.
      */
     private fun prompt(op: Operation, cipher: Cipher, title: String) = main.post {
         val signal = CancellationSignal()
         if (!gate.beginPrompt(op, Cancellable { signal.cancel() })) {
-            authorizedWork.remove(op.id)
+            op.authorizedWork.set(null)
+            if (backgrounded) queueCleanup()
             return@post
         }
         try {
             BiometricPrompt.Builder(activity)
                 .setTitle(title)
                 .setSubtitle("Use your fingerprint or device screen lock")
-                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
                 .setConfirmationRequired(true)
                 .build()
-                .authenticate(BiometricPrompt.CryptoObject(cipher), signal, activity.mainExecutor,
+                .authenticate(
+                    BiometricPrompt.CryptoObject(cipher),
+                    signal,
+                    activity.mainExecutor,
                     object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult) {
+                        override fun onAuthenticationSucceeded(
+                            auth: BiometricPrompt.AuthenticationResult
+                        ) {
                             if (gate.current !== op) return
                             val authorized = auth.cryptoObject?.cipher
                             if (authorized == null) {
-                                gate.complete(op, Outcome.Failure("VAULT_ERROR", "Authentication did not authorize the vault."))
+                                gate.complete(
+                                    op,
+                                    Outcome.Failure(
+                                        "VAULT_ERROR",
+                                        "Authentication did not authorize the vault.",
+                                    ),
+                                )
                                 return
                             }
-                            gate.authenticationSucceeded(op, authorized,
-                                auth.authenticationType == BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL)
+                            gate.authenticationSucceeded(
+                                op,
+                                authorized,
+                                auth.authenticationType ==
+                                    BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL,
+                            )
                         }
 
                         override fun onAuthenticationError(code: Int, message: CharSequence) {
                             if (gate.current !== op) return
-                            if (backgrounded) worker.execute { clearDraft(); clearViewKeySession() }
+                            if (backgrounded) queueCleanup()
                             // Never include raw platform/crypto exceptions or secret arguments.
                             gate.authenticationError(op)
                         }
-                    })
+                    },
+                )
         } catch (error: Throwable) {
             gate.complete(op, failure(error))
         }
@@ -562,15 +878,16 @@ internal class SeedVaultChannel(
     /** Called by the gate (main thread) once the operation may use its authorization. */
     private fun runAuthorized(op: Operation, authorized: Any) {
         worker.execute {
-            val work = authorizedWork.remove(op.id)
-            val outcome = try {
-                work?.invoke(authorized) ?: Outcome.Interrupted
-            } catch (error: Throwable) {
-                failure(error)
-            }
+            val work = op.authorizedWork.getAndSet(null)
+            val outcome =
+                try {
+                    if (!op.valid.get()) Outcome.Interrupted
+                    else work?.invoke(authorized) ?: Outcome.Interrupted
+                } catch (error: Throwable) {
+                    failure(error)
+                }
             finish(op, outcome)
-            // Best effort, after the result is dispatched so the reservation is not extended.
-            if (op.method in VaultCipher.DECRYPTING || op.method in HANDLES_KEYS) Runtime.getRuntime().gc()
+            if (backgrounded) clearViewKeySession()
         }
     }
 
@@ -578,12 +895,14 @@ internal class SeedVaultChannel(
 
     private fun finish(op: Operation, outcome: Outcome) {
         main.post {
-            authorizedWork.remove(op.id)
+            op.authorizedWork.set(null)
             gate.complete(op, outcome)
         }
     }
 
-    private fun failure(error: Throwable) = Outcome.Failure("VAULT_ERROR", VaultMessages.safe(error))
+    private fun failure(error: Throwable) =
+        if (error is ErasePending) Outcome.Failure("ERASE_PENDING", ErasePending.MESSAGE)
+        else Outcome.Failure("VAULT_ERROR", VaultMessages.safe(error))
 
     /** Runs on the worker. */
     private fun seedFailure(error: Throwable): String =
@@ -594,19 +913,13 @@ internal class SeedVaultChannel(
             NativeErrors.message(code)
         } else VaultMessages.safe(error)
 
-    private fun clearDraft() {
-        draft?.fill(0); draft = null; challenge = emptyList(); backupConfirmed = false
-        pendingViewKeys?.fill(0); pendingViewKeys = null
-        debugBackupSkipped = false
-        verifiedAnswers = 0; practicing = false; generated = false
-    }
-
     fun onBackground() {
         backgrounded = true
         // A device-credential prompt can stop the Activity; preserve only its in-flight
         // operation. Otherwise abandon uncommitted setup material when leaving the app.
-        if (!gate.prompting) worker.execute { clearDraft(); clearViewKeySession() }
+        val preserveDraft = gate.prompting
         gate.background()
+        if (!preserveDraft) queueCleanup()
     }
 
     fun onForeground(activity: Any) {
@@ -614,27 +927,56 @@ internal class SeedVaultChannel(
         gate.foreground(activity)
     }
 
+    private fun queueCleanup() {
+        if (worker.isShutdown || !cleanupQueued.compareAndSet(false, true)) return
+        worker.execute {
+            cleanupQueued.set(false)
+            drafts.clearDraft()
+            clearViewKeySession()
+        }
+    }
+
+    private fun clearAfterVaultWork(complete: (Boolean) -> Unit) {
+        // The worker also loads view keys. Clear behind it even if the old reply already left.
+        worker.execute {
+            drafts.clearDraft()
+            val cleared =
+                try {
+                    if (nativeReady) native.clearViewKeys()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            main.post { complete(cleared) }
+        }
+    }
+
     fun close() {
+        channel.setMethodCallHandler(null)
         gate.close()
-        worker.execute { clearDraft(); clearViewKeySession() }
+        queueCleanup()
         worker.shutdown()
     }
 
     private class ChannelReply(private val result: MethodChannel.Result) : Reply {
         override fun success(value: Any?) = result.success(value)
+
         override fun error(code: String, message: String) = result.error(code, message, null)
+
         override fun notImplemented() = result.notImplemented()
     }
 
     companion object {
         const val NAME = "org.zcash.zigner/seed_vault"
         private const val ALIAS = "zigner.seed-vault.aes256.v1"
+        private const val PROBE_ALIAS = "zigner.probe.aes256.v1"
         private const val VIEW_ALIAS = "zigner.view-keys.aes256.v1"
-        /** Methods that handle viewing-key plaintext; a best-effort GC follows them. */
-        private val HANDLES_KEYS = setOf("unlock", "save", "sealViewKeys")
-        const val SEAL_EXPIRED = "This step expired. You can turn on change detection later from a review."
-        const val VIEW_KEYS_DAMAGED = "Change detection data failed its integrity check and was removed. Unlock again."
+        const val SEAL_EXPIRED =
+            "This step expired. You can turn on change detection later from a review."
+        const val VIEW_KEYS_DAMAGED =
+            "Change detection data failed its integrity check and was removed. Unlock again."
         private const val MAX_BATCH_CBOR_BYTES = 80 * 1024
+        private const val INVALID_REQUEST = "This signing request could not be read. Scan it again."
         private val DIGEST_HEX = Regex("^[0-9a-f]{64}$")
     }
 }

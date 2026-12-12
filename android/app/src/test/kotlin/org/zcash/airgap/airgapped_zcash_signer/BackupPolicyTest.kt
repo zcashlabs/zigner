@@ -5,11 +5,14 @@ import org.junit.Test
 
 class BackupPolicyTest {
     private fun denied(operation: () -> Unit) {
-        try { operation(); fail("An unverified backup was allowed outside an explicit debug skip.") }
-        catch (_: VaultUserError) { }
+        try {
+            operation()
+            fail("An unverified backup was allowed outside an explicit debug skip.")
+        } catch (_: VaultUserError) {}
     }
 
-    @Test fun skipRequiresBothDebugVariantAndDebuggableBuild() {
+    @Test
+    fun skipRequiresBothDebugVariantAndDebuggableBuild() {
         BackupPolicy.requireDebugSkipAllowed("debug", true)
         for (type in listOf("release", "profile", "debug")) {
             for (debuggable in listOf(false, true)) {
@@ -19,7 +22,8 @@ class BackupPolicyTest {
         }
     }
 
-    @Test fun savingUnverifiedBackupRequiresAnExplicitSkipAndRechecksBuildIdentity() {
+    @Test
+    fun savingUnverifiedBackupRequiresAnExplicitSkipAndRechecksBuildIdentity() {
         BackupPolicy.requireCanSave(false, true, "debug", true)
         denied { BackupPolicy.requireCanSave(false, false, "debug", true) }
         denied { BackupPolicy.requireCanSave(false, true, "debug", false) }
@@ -32,7 +36,8 @@ class BackupPolicyTest {
         }
     }
 
-    @Test fun verifiedBackupsCanBeSavedInEveryBuildMode() {
+    @Test
+    fun verifiedBackupsCanBeSavedInEveryBuildMode() {
         for (type in listOf("debug", "profile", "release")) {
             BackupPolicy.requireCanSave(true, false, type, type == "debug")
         }

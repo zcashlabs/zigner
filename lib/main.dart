@@ -1,7 +1,7 @@
 import 'package:airgapped_zcash_signer/src/app.dart';
 import 'package:airgapped_zcash_signer/src/rust/frb_generated.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 Future<void> main() => runZigner(RustLib.init);
@@ -31,8 +31,7 @@ Future<void> runZigner(Future<void> Function() initRust) async {
 class StartupFailureApp extends StatelessWidget {
   const StartupFailureApp({super.key});
 
-  static const message =
-      'Zigner’s signing component could not start. Reinstall the app.';
+  static const message = 'Zigner’s signing component could not start. Reinstall the app.';
 
   @override
   Widget build(BuildContext context) => const MaterialApp(

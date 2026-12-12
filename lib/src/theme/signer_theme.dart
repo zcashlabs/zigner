@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 abstract final class SignerColors {
   static const background = Color(0xFF0E1412);
@@ -18,16 +18,11 @@ class SignerBackground extends StatelessWidget {
   const SignerBackground({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) =>
-      ColoredBox(color: SignerColors.background, child: child);
+  Widget build(BuildContext context) => ColoredBox(color: SignerColors.background, child: child);
 }
 
 class SignerCard extends StatelessWidget {
-  const SignerCard({
-    super.key,
-    required this.child,
-    this.padding = const EdgeInsets.all(20),
-  });
+  const SignerCard({super.key, required this.child, this.padding = const EdgeInsets.all(20)});
   final Widget child;
   final EdgeInsetsGeometry padding;
   @override
@@ -86,29 +81,19 @@ class SignerPage extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (title != null)
-                        Text(
-                          title!,
-                          style: Theme.of(context).textTheme.displaySmall,
-                        ),
+                        Text(title!, style: Theme.of(context).textTheme.displaySmall),
                       if (description != null) ...[
                         const SizedBox(height: 14),
-                        Text(
-                          description!,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
+                        Text(description!, style: Theme.of(context).textTheme.bodyLarge),
                       ],
-                      if (title != null || description != null)
-                        const SizedBox(height: 28),
+                      if (title != null || description != null) const SizedBox(height: 28),
                       ...children,
                     ],
                   ),
                 ),
               ),
               if (footer != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                  child: footer!,
-                ),
+                Padding(padding: const EdgeInsets.fromLTRB(24, 8, 24, 24), child: footer!),
             ],
           ),
         ),
@@ -144,11 +129,7 @@ class TestnetBadge extends StatelessWidget {
     ),
     child: const Text(
       'Testnet',
-      style: TextStyle(
-        color: SignerColors.gold,
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-      ),
+      style: TextStyle(color: SignerColors.gold, fontSize: 12, fontWeight: FontWeight.w600),
     ),
   );
 }
