@@ -161,9 +161,12 @@ Future<void> _setupExportRelock(VaultDeviceRun run) async {
 }
 
 Future<void> _export(VaultDeviceRun run) async {
+  await run.tester.pumpAndSettle();
+  await run.tapFinder(find.byTooltip('Settings'));
   await run.prompt('Connect Vizor', 'Authenticate to show the fixture account QR.');
   await _checkAccountQr(run);
   await run.tap('Vizor has it — done');
+  await run.tapFinder(find.byTooltip('Go back'));
 }
 
 Future<void> _checkAccountQr(VaultDeviceRun run) async {
