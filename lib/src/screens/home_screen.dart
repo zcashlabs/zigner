@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import 'account_export_screen.dart';
 import 'qr_scanner_screen.dart';
@@ -29,7 +30,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     final payload = await Navigator.of(context)
-        .push<Uint8List>(MaterialPageRoute(builder: (_) => const QrScannerScreen()));
+        .push<Uint8List>(VaultRoute(builder: (_) => const QrScannerScreen()));
     if (!mounted) return;
     try {
       if (payload == null) return;
@@ -38,7 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final review = inspectVizorBatch(cbor: cbor);
       if (!mounted) return;
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
+        VaultRoute(
           builder: (_) => ReviewScreen(
             review: review,
             cbor: cbor,
@@ -52,7 +53,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       if (!mounted) return;
       await Navigator.of(context)
-          .push<void>(MaterialPageRoute(builder: (_) => RequestRejectedScreen(reason: '$e')));
+          .push<void>(VaultRoute(builder: (_) => RequestRejectedScreen(reason: '$e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -62,19 +63,24 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _refreshStatus() async {
     try {
       final status = await const SeedVault().status();
-      if (mounted) setState(() => _status = status);
+      if (!mounted) return;
+      if (!status.hasSigner || status.erasePending) {
+        widget.onErased();
+      } else {
+        setState(() => _status = status);
+      }
     } catch (_) {}
   }
 
   Future<void> _turnOnChangeDetection() async {
     await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => const ChangeDetectionScreen()));
+        .push<void>(VaultRoute(builder: (_) => const ChangeDetectionScreen()));
     await _refreshStatus();
   }
 
   Future<void> _settings() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      VaultRoute(
         builder: (_) => SettingsScreen(onLock: widget.onLock, onErased: widget.onErased),
       ),
     );
@@ -149,7 +155,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ? null
             : () =>
                   Navigator.of(context)
-                      .push<void>(MaterialPageRoute(builder: (_) => const AccountExportScreen())),
+                      .push<void>(VaultRoute(builder: (_) => const AccountExportScreen())),
         icon: const Icon(Icons.qr_code_2_rounded),
         label: const Text('Show account QR'),
       ),

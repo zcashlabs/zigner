@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
 import 'account_export_screen.dart';
@@ -60,6 +61,8 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
       _verified = false;
   int _epoch = 0;
   String? _error;
+  String? _actualProtection;
+  bool _connecting = false;
 
   @override
   void initState() {
@@ -97,6 +100,7 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
     if (mounted) {
       setState(() {
         _draft = null;
+        _actualProtection = null;
         _inspection = null;
         _step = _SetupStep.choose;
         _error = null;
@@ -186,6 +190,7 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
       if (!mounted || epoch != _epoch) return;
       setState(() {
         _draft = draft;
+        _actualProtection = draft.protection;
         _step = _SetupStep.words;
         _revealed = false;
       });
@@ -196,17 +201,24 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
     if (!_validPassphrase()) return;
     final epoch = _epoch;
     await _run(() async {
-      await _vault.prepareImport(_phrase.text, passphrase: _usePassphrase ? _passphrase.text : '');
+      final protection = await _vault.prepareImportWithProtection(
+        _phrase.text,
+        passphrase: _usePassphrase ? _passphrase.text : '',
+      );
+      if (!mounted || epoch != _epoch) return;
       _clearInputs();
-      if (mounted && epoch == _epoch) _go(_SetupStep.protect);
+      _actualProtection = protection;
+      _go(_SetupStep.protect);
     });
   }
 
   Future<void> _save() => _run(() async {
-    final pending = await _vault.save();
+    final saved = await _vault.saveWithProtection();
+    if (!mounted) return;
     _draft = null;
+    _actualProtection = saved.protection ?? _actualProtection;
     _clearInputs();
-    if (mounted) _go(pending ? _SetupStep.detect : _SetupStep.ready);
+    _go(saved.pending ? _SetupStep.detect : _SetupStep.ready);
   }, authenticating: true);
 
   Future<void> _sealViewKeys() => _run(() async {
@@ -451,7 +463,7 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
           InfoRow(
             icon: Icons.memory_rounded,
             title: widget.status.protectionLabel,
-            detail: 'The encryption key is protected by verified hardware.',
+            detail: 'Available hardware protection. Zigner verifies the signer key separately.',
           ),
           const Divider(),
           InfoRow(
@@ -659,7 +671,7 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
         children: [
           InfoRow(
             icon: Icons.security_outlined,
-            title: widget.status.protectionLabel,
+            title: _actualProtectionLabel,
             detail: 'Protects the encryption key. Recovery and signing material briefly enters app memory when needed.',
           ),
           const InfoRow(
@@ -714,10 +726,23 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
       child: InfoRow(
         icon: Icons.key_outlined,
         title: 'Main account',
-        detail: 'Zcash Testnet · ${widget.status.protectionLabel}',
+        detail: 'Zcash Testnet · $_actualProtectionLabel',
       ),
     ),
   ];
+
+  String get _actualProtectionLabel => _actualProtection == null
+      ? 'Signer key protection will be verified'
+      : VaultStatus.labelForProtection(_actualProtection);
+
+  void _connect() {
+    if (_connecting) return;
+    _connecting = true;
+    final navigator = Navigator.of(context);
+    // The gate must own the session while the export route is on top.
+    widget.onProvisioned();
+    unawaited(navigator.push<void>(VaultRoute(builder: (_) => const AccountExportScreen())));
+  }
 
   List<Widget> _footer() => switch (_step) {
     _SetupStep.welcome => [
@@ -777,11 +802,7 @@ class _ProvisionScreenState extends State<ProvisionScreen> with WidgetsBindingOb
       _primary('Unlock to finish', _sealViewKeys, icon: Icons.fingerprint_rounded),
     ],
     _SetupStep.ready => [
-      _primary('Connect to Vizor', () async {
-        await Navigator.of(context)
-            .push<void>(MaterialPageRoute(builder: (_) => const AccountExportScreen()));
-        if (mounted) widget.onProvisioned();
-      }, icon: Icons.qr_code_2_rounded),
+      _primary('Connect to Vizor', _connect, icon: Icons.qr_code_2_rounded),
       const SizedBox(height: 8),
       TextButton(onPressed: widget.onProvisioned, child: const Text('I’ll do this later')),
     ],

@@ -73,31 +73,27 @@ internal class SeedVaultChannel(
             }
         )
 
-    private enum class DraftKind {
-        GENERATED,
-        IMPORTED,
-        PRACTICE,
-    }
-
-    private class Draft(
-        val kind: DraftKind,
-        val payload: ByteArray,
-        val challenge: List<Int> = emptyList(),
-    ) {
-        var verifiedAnswers = 0
-        var debugSkipped = false
-        val answersVerified
-            get() = verifiedAnswers == SeedMaterial.QUESTION_COUNT
-
-        val readyToSave
-            get() = kind == DraftKind.IMPORTED || answersVerified
-    }
-
-    private var draft: Draft? = null
-    /** Viewing keys derived at setup or repair, waiting to be sealed. */
-    private var pendingViewKeys: ByteArray? = null
+    private val drafts = VaultDrafts()
     private val metadata =
         activity.getSharedPreferences("zigner-vault-metadata", android.content.Context.MODE_PRIVATE)
+    private val eraseCoordinator =
+        EraseCoordinator(
+            markerExists = { eraseMarker.hasCommittedData() },
+            persistMarker = { writeAtomically(eraseMarker, byteArrayOf(1)) },
+            verifyMarker = { check(eraseMarker.readBounded(1).contentEquals(byteArrayOf(1))) },
+            removeMarker = { deleteVaultFile(eraseMarker) },
+            deleteArtifacts =
+                listOf(
+                    { deleteKey(ALIAS) },
+                    { deleteKey(VIEW_ALIAS) },
+                    { deleteVaultFile(file) },
+                    { deleteVaultFile(viewFile) },
+                    { if (nativeReady) native.clearViewKeys() },
+                    drafts::clearDraft,
+                ),
+            clearMetadata = { check(metadata.edit().clear().commit()) },
+        )
+
     @Volatile private var nativeReady = false
     @Volatile private var backgrounded = false
     private val gate =
@@ -140,6 +136,12 @@ internal class SeedVaultChannel(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val arguments = call.arguments as? Map<*, *>
         val opId = arguments?.get("opId") as? Int
+        if (call.method == "vaultOperationState") {
+            val recoveryId = arguments?.get("recoveryId") as? Int
+            if (recoveryId != null) gate.recoverReply(recoveryId, opId, ::clearAfterVaultWork)
+            result.success(gate.state())
+            return
+        }
         val op = gate.reserve(call.method, opId, ChannelReply(result))
         if (op == null) {
             result.error("BUSY", "Finish or cancel the Android authentication first.", null)
@@ -179,7 +181,7 @@ internal class SeedVaultChannel(
             "prepareImport" -> prepareImport(op, call)
             "confirmBackup" -> confirmBackup(op, call)
             "discardDraft" -> {
-                clearDraft()
+                drafts.clearDraft()
                 succeed(op, null)
             }
             "save" -> save(op)
@@ -187,6 +189,10 @@ internal class SeedVaultChannel(
             "prepareViewKeys" -> prepareViewKeys(op, call)
             "unlock" -> unlock(op, call)
             "erase" -> erase(op, call)
+            "finishErase" -> {
+                eraseCoordinator.resume()
+                succeed(op, null)
+            }
             "practiceBackup" -> practiceBackup(op, call)
             "exportAccount",
             "signBatch" -> exportOrSign(op, call)
@@ -207,11 +213,17 @@ internal class SeedVaultChannel(
 
     private fun status(op: Operation) {
         try {
-            if (erasePending()) finishErase()
+            eraseCoordinator.resume()
         } catch (e: Exception) {
             succeed(
                 op,
-                mapOf("hasSigner" to true, "ready" to false, "error" to VaultMessages.safe(e)),
+                mapOf(
+                    "hasSigner" to file.hasCommittedData(),
+                    "ready" to false,
+                    "erasePending" to eraseCoordinator.isPending(),
+                    "error" to
+                        if (e is ErasePending) ErasePending.MESSAGE else VaultMessages.safe(e),
+                ),
             )
             return
         }
@@ -256,8 +268,8 @@ internal class SeedVaultChannel(
     private fun generate(op: Operation, call: MethodCall) {
         requireEmptyVault()
         requireDeviceLock()
-        verifyKey(keyInfo(key(create = true)))
-        clearDraft()
+        val protection = vaultKeyProtection()
+        drafts.clearDraft()
         val entropy = createEntropy()
         try {
             check(entropy.size == 32)
@@ -265,15 +277,24 @@ internal class SeedVaultChannel(
             val challenge = material.challenge(words.size)
             val questions = material.questions(entropy, challenge)
             val payload = material.pack(entropy, call.argument<String>("passphrase") ?: "")
-            draft = Draft(DraftKind.GENERATED, payload, challenge)
-            succeed(op, mapOf("words" to words, "challenge" to challenge, "questions" to questions))
+            drafts.draft = Draft(DraftKind.GENERATED, payload, challenge)
+            succeed(
+                op,
+                mapOf(
+                    "words" to words,
+                    "challenge" to challenge,
+                    "questions" to questions,
+                    "protection" to protection,
+                ),
+            )
         } finally {
             entropy.fill(0)
         }
     }
 
     private fun checkBackupWord(op: Operation, call: MethodCall) {
-        val current = draft ?: throw VaultUserError("Your backup check expired. Start again.")
+        val current =
+            drafts.draft ?: throw VaultUserError("Your backup check expired. Start again.")
         val index = call.argument<Int>("question") ?: -1
         userRequire(index == current.verifiedAnswers && index in current.challenge.indices) {
             "Answer the current backup question."
@@ -287,7 +308,7 @@ internal class SeedVaultChannel(
                 userCheck(metadata.edit().putBoolean("backupChecked", true).commit()) {
                     "Could not record your backup check."
                 }
-                clearDraft()
+                drafts.clearDraft()
             } else if (correct) {
                 current.verifiedAnswers++
             }
@@ -298,7 +319,7 @@ internal class SeedVaultChannel(
     }
 
     private fun generatedDraft(): Draft =
-        draft?.takeIf { it.kind == DraftKind.GENERATED }
+        drafts.draft?.takeIf { it.kind == DraftKind.GENERATED }
             ?: throw VaultUserError("Generate your recovery phrase first.")
 
     private fun restartBackupCheck(op: Operation) {
@@ -317,16 +338,21 @@ internal class SeedVaultChannel(
 
     private fun prepareImport(op: Operation, call: MethodCall) {
         requireEmptyVault()
-        clearDraft()
+        drafts.clearDraft()
         val entropy = material.entropy(call.argument<String>("mnemonic") ?: "")
         try {
             requireDeviceLock()
             val payload = material.pack(entropy, call.argument<String>("passphrase") ?: "")
-            draft = Draft(DraftKind.IMPORTED, payload)
+            try {
+                val protection = vaultKeyProtection()
+                drafts.draft = Draft(DraftKind.IMPORTED, payload)
+                succeed(op, mapOf("protection" to protection))
+            } finally {
+                if (drafts.draft?.payload !== payload) payload.fill(0)
+            }
         } finally {
             entropy.fill(0)
         }
-        succeed(op, null)
     }
 
     private fun confirmBackup(op: Operation, call: MethodCall) {
@@ -356,7 +382,8 @@ internal class SeedVaultChannel(
 
     private fun save(op: Operation) {
         requireEmptyVault()
-        val current = draft ?: throw VaultUserError("Your setup session expired. Start again.")
+        val current =
+            drafts.draft ?: throw VaultUserError("Your setup session expired. Start again.")
         userCheck(current.kind != DraftKind.PRACTICE) { "Your setup session expired. Start again." }
         BackupPolicy.requireCanSave(
             current.readyToSave,
@@ -366,7 +393,9 @@ internal class SeedVaultChannel(
         )
         requireDeviceLock()
         val key = key(create = true)
-        verifyKey(keyInfo(key))
+        val info = keyInfo(key)
+        verifyKey(info)
+        val protection = protection(info)
         // Change detection is optional: a device that cannot make the
         // second key still saves the signer, with detection off.
         val viewKeyReady =
@@ -380,7 +409,7 @@ internal class SeedVaultChannel(
         val cipher = VaultCipher.encrypt(key)
         authenticate(op, cipher, "Protect your signer") { authorized ->
             requireEmptyVault()
-            userCheck(draft === current) { "Setup expired." }
+            userCheck(drafts.draft === current) { "Setup expired." }
             val payload = current.payload
             val encrypted = VaultCipher.completeAuthorized(authorized, payload)
             val envelope = VaultEnvelope.encode(authorized.iv, encrypted)
@@ -402,23 +431,27 @@ internal class SeedVaultChannel(
                         null
                     }
                 } else null
-            clearDraft()
-            pendingViewKeys = derived
-            mapOf("changeDetection" to if (derived != null) "pending" else "unavailable")
+            drafts.clearDraft()
+            drafts.pendingViewKeys = derived
+            mapOf(
+                "changeDetection" to if (derived != null) "pending" else "unavailable",
+                "protection" to protection,
+            )
         }
     }
 
     private fun sealViewKeys(op: Operation) {
         // The second step of setup or repair: one prompt authorizes one
         // encryption of the pending keys under the viewing key.
-        userCheck(pendingViewKeys != null) { SEAL_EXPIRED }
+        eraseCoordinator.requireNoPendingErase()
+        userCheck(drafts.pendingViewKeys != null) { SEAL_EXPIRED }
         userCheck(file.hasCommittedData()) { "No signer is stored on this device." }
         requireDeviceLock()
         if (viewKeyPrecheck() is ViewKeyPrecheck.State.Damaged) deleteViewKeys()
         val key = viewKey(create = true)
         verifyKey(keyInfo(key))
         authenticate(op, VaultCipher.sealViewKeys(key), "Turn on change detection") { authorized ->
-            val keys = pendingViewKeys ?: throw VaultUserError(SEAL_EXPIRED)
+            val keys = drafts.pendingViewKeys ?: throw VaultUserError(SEAL_EXPIRED)
             try {
                 val encrypted =
                     VaultCipher.completeAuthorized(authorized, keys, ViewKeyEnvelope.aad)
@@ -430,7 +463,7 @@ internal class SeedVaultChannel(
                     } catch (_: Throwable) {}
             } finally {
                 keys.fill(0)
-                pendingViewKeys = null
+                drafts.pendingViewKeys = null
             }
             null
         }
@@ -443,8 +476,8 @@ internal class SeedVaultChannel(
         val checked = precheck()
         val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
         val job = SeedJob.DeriveViewKeys { keys ->
-            pendingViewKeys?.fill(0)
-            pendingViewKeys = keys
+            drafts.pendingViewKeys?.fill(0)
+            drafts.pendingViewKeys = keys
         }
         op.authorizedWork.set { authorized ->
             seedWorker.run(op, authorized, checked.ciphertext, job)
@@ -493,6 +526,7 @@ internal class SeedVaultChannel(
                         throw VaultUserError(NativeErrors.message(NativeErrors.VIEWKEYS))
                     }
                 try {
+                    if (!op.admissible(SystemClock.elapsedRealtime())) return@authenticate null
                     native.loadViewKeys(keys)
                 } catch (error: Throwable) {
                     val code = NativeErrors.code(error)
@@ -517,8 +551,7 @@ internal class SeedVaultChannel(
 
     private fun erase(op: Operation, call: MethodCall) {
         userRequire(call.argument<String>("confirmation") == "erase") { "Type erase to confirm." }
-        if (erasePending()) {
-            finishErase()
+        if (eraseCoordinator.resume()) {
             succeed(op, null)
             return
         }
@@ -526,43 +559,20 @@ internal class SeedVaultChannel(
         val cipher = VaultCipher.forPrompt(call.method, checked.key, checked.iv)
         authenticate(op, cipher, "Erase this signer") { authorized ->
             VaultCipher.completeAuthProof(authorized)
-            writeAtomically(eraseMarker, byteArrayOf(1))
-            userCheck(erasePending()) { "Could not record the erase request. Try again." }
-            finishErase()
+            eraseCoordinator.beginAuthorized()
             null
         }
     }
 
-    private fun erasePending(): Boolean =
-        eraseMarker.hasCommittedData().also { exists ->
-            if (exists) check(eraseMarker.readBounded(1).contentEquals(byteArrayOf(1)))
-        }
-
-    private fun finishErase() {
-        EraseSteps.run(
-            {
-                store.deleteEntry(ALIAS)
-                check(!store.containsAlias(ALIAS))
-            },
-            {
-                store.deleteEntry(VIEW_ALIAS)
-                check(!store.containsAlias(VIEW_ALIAS))
-            },
-            { deleteVaultFile(file) },
-            { deleteVaultFile(viewFile) },
-            { if (nativeReady) native.clearViewKeys() },
-            { clearDraft() },
-        ) {
-            userCheck(metadata.edit().clear().commit()) {
-                "Could not finish recording the erase. Try again."
-            }
-            deleteVaultFile(eraseMarker)
-        }
+    private fun deleteKey(alias: String) {
+        val keyStore = store
+        keyStore.deleteEntry(alias)
+        check(!keyStore.containsAlias(alias))
     }
 
     private fun deleteVaultFile(target: AtomicFile) {
         target.delete()
-        check(!target.hasCommittedData() && !File(target.baseFile.path + ".new").exists())
+        target.baseFile.requireNoVaultArtifacts()
     }
 
     private fun practiceBackup(op: Operation, call: MethodCall) {
@@ -571,12 +581,12 @@ internal class SeedVaultChannel(
         authenticate(op, cipher, "Check your paper backup") { authorized ->
             val plaintext = VaultCipher.completeAuthorized(authorized, checked.ciphertext)
             try {
-                clearDraft()
+                drafts.clearDraft()
                 val entropy = material.unpackEntropy(plaintext)
                 try {
                     val challenge = material.challenge(entropy.size * 3 / 4)
                     val questions = material.questions(entropy, challenge)
-                    draft = Draft(DraftKind.PRACTICE, material.pack(entropy, ""), challenge)
+                    drafts.draft = Draft(DraftKind.PRACTICE, material.pack(entropy, ""), challenge)
                     mapOf("questions" to questions)
                 } finally {
                     entropy.fill(0)
@@ -666,7 +676,10 @@ internal class SeedVaultChannel(
 
     private fun precheck(): VaultPrecheck.Checked<SecretKey> =
         VaultPrecheck.run(
-            exists = { !erasePending() && file.hasCommittedData() },
+            exists = {
+                eraseCoordinator.requireNoPendingErase()
+                file.hasCommittedData()
+            },
             requireDeviceLock = ::requireDeviceLock,
             verifiedKey = { key(create = false).also { verifyKey(keyInfo(it)) } },
             length = { file.committedLength() },
@@ -674,7 +687,8 @@ internal class SeedVaultChannel(
         )
 
     private fun requireEmptyVault() {
-        userCheck(!eraseMarker.hasCommittedData() && !file.hasCommittedData()) {
+        eraseCoordinator.requireNoPendingErase()
+        userCheck(!file.hasCommittedData()) {
             "A signer already exists. It will not be overwritten."
         }
     }
@@ -683,6 +697,12 @@ internal class SeedVaultChannel(
         userCheck(activity.getSystemService(KeyguardManager::class.java).isDeviceSecure) {
             "Set a device PIN, password, or pattern in Android Settings before continuing."
         }
+    }
+
+    private fun vaultKeyProtection(): String {
+        val info = keyInfo(key(create = true))
+        verifyKey(info)
+        return protection(info)
     }
 
     private fun probeProtection(): KeyInfo {
@@ -881,7 +901,8 @@ internal class SeedVaultChannel(
     }
 
     private fun failure(error: Throwable) =
-        Outcome.Failure("VAULT_ERROR", VaultMessages.safe(error))
+        if (error is ErasePending) Outcome.Failure("ERASE_PENDING", ErasePending.MESSAGE)
+        else Outcome.Failure("VAULT_ERROR", VaultMessages.safe(error))
 
     /** Runs on the worker. */
     private fun seedFailure(error: Throwable): String =
@@ -891,13 +912,6 @@ internal class SeedVaultChannel(
             if (code == NativeErrors.REVIEW) deleteViewKeys()
             NativeErrors.message(code)
         } else VaultMessages.safe(error)
-
-    private fun clearDraft() {
-        draft?.payload?.fill(0)
-        draft = null
-        pendingViewKeys?.fill(0)
-        pendingViewKeys = null
-    }
 
     fun onBackground() {
         backgrounded = true
@@ -917,8 +931,23 @@ internal class SeedVaultChannel(
         if (worker.isShutdown || !cleanupQueued.compareAndSet(false, true)) return
         worker.execute {
             cleanupQueued.set(false)
-            clearDraft()
+            drafts.clearDraft()
             clearViewKeySession()
+        }
+    }
+
+    private fun clearAfterVaultWork(complete: (Boolean) -> Unit) {
+        // The worker also loads view keys. Clear behind it even if the old reply already left.
+        worker.execute {
+            drafts.clearDraft()
+            val cleared =
+                try {
+                    if (nativeReady) native.clearViewKeys()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            main.post { complete(cleared) }
         }
     }
 

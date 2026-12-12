@@ -138,7 +138,7 @@ PY_MANIFEST
 then ok "release manifest has the production ID, offline permissions and backup restrictions"
 else fail "release manifest validation"; fi
 unzip -p "$apk" 'classes*.dex' > "$work/release.dex"
-if LC_ALL=C grep -aqE 'SelfTestChannel|NativeFaults|org.zcash.zigner/self_test|dropViewFile'     "$work/release.dex"; then
+if LC_ALL=C grep -aqE 'SelfTestChannel|NativeFaults|org.zcash.zigner/self_test|dropViewFile|beginFixtureRun'     "$work/release.dex"; then
   fail "release DEX contains isolated test hooks"
 else
   ok "release DEX excludes isolated test hooks"

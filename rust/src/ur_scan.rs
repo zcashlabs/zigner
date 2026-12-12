@@ -14,6 +14,8 @@ const MAX_FRAGMENTS: usize = 1024;
 const MAX_MIXED_PARTS: usize = 256;
 const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC);
 const INVALID_FRAME: &str = "Invalid animated QR part.";
+const MIXED_EXHAUSTED: &str =
+    "Too many mixed QR frames. Restart the animation in Vizor to show its original frames.";
 const TOO_LARGE: &str = "Vizor signing request exceeds the 80 KiB safety limit.";
 
 static SCAN: Mutex<Option<ScanSession>> = Mutex::new(None);
@@ -121,9 +123,10 @@ fn receive_multipart(frame: Frame, bytes: &[u8]) -> Result<UrScanProgress, &'sta
         return Err("Animated QR part belongs to a different request.");
     }
     let mixed = frame.sequence > frame.count;
-    if !session.sequences.contains(&frame.sequence)
-        && (!mixed || session.mixed_parts < MAX_MIXED_PARTS)
-    {
+    if mixed && session.mixed_parts == MAX_MIXED_PARTS {
+        return Err(MIXED_EXHAUSTED);
+    }
+    if !session.sequences.contains(&frame.sequence) {
         if session.decoder.receive(part).is_err() {
             *scan = None;
             return Err(INVALID_FRAME);
@@ -162,6 +165,7 @@ mod tests {
     use super::*;
 
     const UR_TYPE: &str = "zcash-sign-batch";
+    static SCAN_TEST: Mutex<()> = Mutex::new(());
 
     fn frame(sequence: u32, count: u32, message_bytes: u32, checksum: u32, data: &[u8]) -> String {
         let mut encoder = minicbor::Encoder::new(Vec::new());
@@ -192,6 +196,7 @@ mod tests {
 
     #[test]
     fn scanner_bounds_frames_recovers_and_round_trips_the_public_request() {
+        let _test = SCAN_TEST.lock().unwrap();
         let message =
             hex::decode(include_str!("../../test_vectors/sign_batch_fixture.hex").trim()).unwrap();
         let parts = fixture_parts(&message, 120);
@@ -231,6 +236,48 @@ mod tests {
             send(&ur::encode(&message, UR_TYPE)).unwrap().cbor,
             Some(message)
         );
+    }
+
+    #[test]
+    fn mixed_budget_exhaustion_is_visible_and_original_frames_can_recover() {
+        let _test = SCAN_TEST.lock().unwrap();
+        reset();
+        let message: Vec<u8> = (0..400).map(|item| (item % 251) as u8).collect();
+        let mut encoder = ur::Encoder::new(&message, 1, UR_TYPE).unwrap();
+        let count = encoder.fragment_count();
+        assert!(count > MAX_MIXED_PARTS);
+        let originals: Vec<_> = (0..count).map(|_| encoder.next_part().unwrap()).collect();
+
+        let mut equations = HashSet::new();
+        for _ in 0..MAX_MIXED_PARTS {
+            let part = encoder.next_part().unwrap();
+            let (_, bytes) = ur::decode(&part).unwrap();
+            let equation: Part = minicbor::decode(&bytes).unwrap();
+            let mut indexes = equation.indexes();
+            indexes.sort_unstable();
+            equations.insert(indexes);
+            let progress = receive(&part).unwrap();
+            assert!(!progress.complete);
+            if scan_lock().as_ref().unwrap().mixed_parts < MAX_MIXED_PARTS {
+                assert_eq!(receive(&part).unwrap().progress, progress.progress);
+            }
+        }
+        assert!(equations.len() < MAX_MIXED_PARTS);
+        let over = encoder.next_part().unwrap();
+        assert_eq!(receive(&over).unwrap_err(), MIXED_EXHAUSTED);
+        assert_eq!(scan_lock().as_ref().unwrap().mixed_parts, MAX_MIXED_PARTS);
+        let mut completed = None;
+        for original in &originals {
+            if let Some(result) = receive(original).unwrap().cbor {
+                completed = Some(result);
+                break;
+            }
+        }
+        assert_eq!(completed.as_deref(), Some(message.as_slice()));
+
+        reset();
+        assert!(!receive(&over).unwrap().complete);
+        reset();
     }
 
     #[test]

@@ -78,7 +78,7 @@ The [README](../README.md#build-and-test) lists analysis, tests, APK builds, and
 verification. The [device runner](../tool/vault_device_test.sh) uses SDK `apkanalyzer` and
 ADB. The [ktfmt CLI guide](https://kotlin.github.io/ktfmt/) describes the formatter used here.
 
-## test(signer): record validation evidence
+## test(signer): record the initial migration run
 
 Validation on 2026-12-12 used Flutter 3.50.1, Dart 3.14.0, Gradle 9.5.0, AGP 9.3.1,
 and a Pixel 10a running GrapheneOS build 2026120600 (API 37, arm64-v8a). The OS build
@@ -100,7 +100,7 @@ vault reported StrongBox.
 | F2 | The second authenticated driver invocation opened the existing signer locked after a real process stop. It detected the lost view-key file, rejected an overlapping channel call, repaired the viewing key in two authenticated steps, and exported the same golden account. Home and reopen returned to the lock screen and required authentication. |
 | F3 | Android camera and ZXing read the 29-frame signing batch and the 10-frame review fixture optically. Account export matched the existing golden UR parts. Host coverage exercised denied permission, malformed and oversized frames, duplicate and reordered frames, CRC failure and reset. |
 | F4 | The mixed-pool review showed 250,000 zats sent, 740,000 zats change, 990,000 zats to the account, and a 20,000-zat fee. The cancelled signing attempt produced no response. After approval, the host decoded the device's returned UR and verified one Orchard and one Ironwood signature against their randomized verification keys and sighashes. Host regressions rejected unsupported networks and pools, out-of-range amounts and stale request or review digests. |
-| F5 | Backup practice succeeded and recorded the new status. Keeping the signer left it present. Authenticated erase removed both keys and encrypted files. The next process checked hardware and rendered setup with an empty vault. JVM tests injected partial deletion failures and verified recovery kept the authorization marker until success. |
+| F5 | Backup practice succeeded and recorded the new status. Keeping the signer left it present. Authenticated erase removed both keys and encrypted files. The next process checked hardware and rendered setup with an empty vault. JVM tests verified cleanup ordering and finish-callback suppression after injected failures. The original suite modeled marker state in memory. |
 | F6 | The separate bad-registration APK refused seed work before prompting. The release checks verified aggregate and direct Gradle guards, offline manifest permissions, backup restrictions, the absence of self-test hooks, native fingerprints and R8. |
 
 The first save-cancellation attempt was approved in Android. The isolated run was restarted.
@@ -109,9 +109,9 @@ focused biometric dialog, exact disposable owner and active request. Android app
 optical presentation and the Home/reopen transition were supplied by the operator. The
 isolated package was absent afterward and ADB still listed the ordinary signer package.
 
-The optically tested APK has SHA-256
+The APK used in the initial optical run had SHA-256
 `64400b1400556db1f8d805b7ec9b0cc897c67bf4937ef099bf1e8f3dafad681e`.
-The public response captured under `build/device-test/device-response.json` has SHA-256
+The public response from that run had SHA-256
 `cd2ed097ce9f8780425f7faaaf01bd33935aea59c9cc9dc078ce4aabf3d3e3d2`.
 The cancellation guard also passed six shell cases covering its positive match and refusal
 for the ordinary app, different request, different focus, missing dialog and missing session.
@@ -121,3 +121,35 @@ substitutes. The physical run exercised real biometric authentication and succes
 The remaining Android Lint warnings concern available dependency upgrades, the Flutter
 launch resource qualifier, and suggestions to use KTX preferences editing. The synchronous
 preferences calls in the erase flow expose the commit result for recovery.
+
+## fix(signer): resolve the seven review findings
+
+| Finding | Change and regression coverage |
+| --- | --- |
+| Setup account export | The setup flow enters the unlocked vault before opening the account route. Widget tests background the real setup route with a displayed QR and with an export reply still in flight. Both require a fresh unlock and fresh export. The Pixel suite checks the displayed golden QR before pressing Home and verifies the lock screen on return. |
+| Lost authorization reply | The prompt and completion have separate deadlines. Dart retires stale replies and uses a direct native reconciliation request before sending new work. Widget tests cover an occupied native worker, a fresh unlock, a newer reservation receiving an older reply, and save and erase outcomes that require a complete status reply before another attempt. Mutations are never replayed automatically. |
+| Partial erase in the UI | A committed erase shows recovery guidance. The gate refreshes after erase, after leaving Settings, and when backgrounding interrupts the UI. Widget tests cover cancellation before authorization and recovery from pending and completed deletion. |
+| Key protection label | Empty setup reports the result of a disposable capability probe. Generation, import and save report the protection verified for the actual vault key. A widget test simulates a StrongBox probe followed by a TEE-backed key and checks the label after relock. |
+| Mixed fountain frames | A 400-fragment mixed-only regression covers duplicate sequence numbers, redundant equations, the 256-frame limit, recovery from the original cycle, and reset. At the limit the scanner asks the operator to restart the Vizor animation. |
+| Fixture ownership | The guarded runner generates a fresh run ID. The Android test channel claims an empty isolated vault and records the digest of the saved encrypted fixture before the restart phase. The loss-of-view-key hook verifies that digest before removing the view file. Test-only JVM coverage rejects absent or mismatched requests, interrupted runs and changed fixtures, and exercises a matching restart. |
+| Erase recovery evidence | File-backed JVM tests reopen the coordinator after failure at marker creation, either key or file deletion, metadata commit and marker removal. They check corrupted markers, AtomicFile siblings, and that an authorized erase cannot carry forward to a newly provisioned signer. Keystore failures are simulated in those tests. |
+
+The follow-up regressions cover the first resumed frame and the outgoing route transition.
+Locking removes the route content in the first build, even while Navigator finishes the pop.
+Vault routes disable transition snapshots so a reverse animation cannot paint cached pixels.
+The same session boundary discards queued authentication before it can invoke Android. An
+Android operation still preparing when the app backgrounds cannot prompt on return. For a
+lost reply, Android invalidates the matching foreground operation and clears viewing keys
+after the worker's queued work. The same cleanup clears the practice draft and pending repair
+keys, including buffers published after the timeout. The operation gate reopens only after
+worker cleanup succeeds, including when the Android reservation has already been released.
+
+### Review validation on 2026-12-12
+
+| Check | Result |
+| --- | --- |
+| Flutter and Dart | Analysis found no issues. All 58 host tests passed. The optical fixture viewer was also generated and tested. |
+| Rust | All 76 host tests passed. Host and arm64 Android Clippy passed with warnings treated as errors. |
+| Android JVM | The ordinary debug suite passed 94 tests in 14 suites. Both practice and repair buffer regressions verified zeroing before the gate reopened. |
+| APKs and release verification | Ordinary debug, profile and release built. The four isolated APKs built, including both camera modes for the authenticated suite. The release verifier passed 39 checks for Gradle guards, the offline manifest, DEX isolation, three packaged native ABIs and R8/JNI retention. |
+| Source checks | Dart, Kotlin and Rust format checks, Bash syntax and `git diff --check` passed. The self-test build wrapper refused direct device-test invocation. |

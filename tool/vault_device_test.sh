@@ -93,6 +93,12 @@ drive() {
   return "$status"
 }
 
+set_fixture_phase() {
+  local phase=$1
+  printf '%s %s\n' "$phase" "$run_id" |
+    "${adb_cmd[@]}" shell -T "run-as $app_id sh -c 'mkdir -p files && cat > files/fixture-run-request'"
+}
+
 case "${1:-}" in
   build)
     mkdir -p "$output"
@@ -143,6 +149,9 @@ case "${1:-}" in
     drive smoke "$output/smoke.apk" --no-keep-app-running
     if [[ "${3:-}" == --smoke-only ]]; then exit 0; fi
     drive bad_registration "$output/bad_registration.apk" --no-keep-app-running
+    run_id=$(openssl rand -hex 16)
+    "${adb_cmd[@]}" install -t "$auth"
+    set_fixture_phase start
     drive auth "$auth" --keep-app-running
     response="$response_work/integration_response_data.json"
     [[ -s $response ]] || { echo "The signed fixture response is missing" >&2; exit 1; }
@@ -150,6 +159,7 @@ case "${1:-}" in
       mixed_device_fixture_checks_both_pools -- --nocapture
     cp "$response" "$output/device-response.json"
     "${adb_cmd[@]}" shell am force-stop "$app_id"
+    set_fixture_phase restart
     drive auth "$auth" --keep-app-running
     "${adb_cmd[@]}" shell am force-stop "$app_id"
     drive smoke "$output/smoke.apk" --no-keep-app-running

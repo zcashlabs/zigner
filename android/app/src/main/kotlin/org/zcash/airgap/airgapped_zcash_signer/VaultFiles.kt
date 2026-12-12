@@ -29,3 +29,7 @@ internal fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
     userRequire(bytesRead <= maxBytes) { "Signer vault is damaged." }
     return bytes.copyOf(bytesRead)
 }
+
+internal fun File.requireNoVaultArtifacts() {
+    check(!exists() && !File(path + ".bak").exists() && !File(path + ".new").exists())
+}

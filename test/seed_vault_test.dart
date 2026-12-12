@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:airgapped_zcash_signer/src/app.dart';
 import 'package:airgapped_zcash_signer/src/screens/home_screen.dart';
+import 'package:airgapped_zcash_signer/src/screens/settings_screen.dart';
+import 'package:airgapped_zcash_signer/src/widgets/animated_ur_qr.dart';
 import 'package:airgapped_zcash_signer/src/security/seed_vault.dart';
 import 'package:airgapped_zcash_signer/src/security/vault_gate.dart';
+import 'package:airgapped_zcash_signer/src/security/vault_route.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -238,6 +242,48 @@ void main() {
     expect(SeedVault.authenticationInProgress, false);
   });
 
+  for (final method in ['save', 'erase']) {
+    testWidgets('lost $method response requires committed status before retry', (tester) async {
+      final lost = Completer<Object?>();
+      const vault = SeedVault();
+      final hasSigner = method == 'save';
+      var completeStatus = false;
+      handler = (call) async => switch (call.method) {
+        'vaultOperationState' => {'idle': true, 'recoveredReply': call.arguments['recoveryId']},
+        'status' => {
+          if (completeStatus) 'hasSigner': hasSigner,
+          'ready': true,
+          'protection': 'tee',
+        },
+        _ => await lost.future,
+      };
+      Future<Object?> mutate() async {
+        if (hasSigner) return vault.save();
+        await vault.erase('erase');
+        return null;
+      }
+
+      final timed = expectLater(mutate(), throwsA(isA<VaultReplyTimeout>()));
+      await tester.pump();
+      final opId = calls.single.arguments['opId'] as int;
+      await authorizationEnded(opId, true);
+      await tester.pump(const Duration(seconds: 16));
+      await timed;
+      expect(SeedVault.needsStatusReconciliation, isTrue);
+      await expectLater(vault.status(), throwsStateError);
+      await expectLater(
+        mutate(),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'VAULT_STATUS_REQUIRED')),
+      );
+      expect(calls.where((call) => call.method == method), hasLength(1));
+      completeStatus = true;
+      expect((await vault.status()).hasSigner, hasSigner);
+      expect(SeedVault.needsStatusReconciliation, isFalse);
+      lost.complete(null);
+      await tester.pump();
+    });
+  }
+
   group('vault gate', () {
     late int wipes;
     setUp(() {
@@ -278,45 +324,88 @@ void main() {
       lifecycle(tester, AppLifecycleState.resumed);
     }
 
-    /// Starts an export whose reply never arrives, and returns its opId.
-    Future<int> pendingExport(WidgetTester tester) async {
-      handler = (call) =>
-          call.method == 'exportAccount' ? Completer<Object?>().future : Future.value(null);
+    const signer = {'hasSigner': true, 'ready': true, 'protection': 'tee'};
+
+    Future<int> pendingExport(WidgetTester tester, Completer<Object?> reply) async {
+      handler = (call) async => call.method == 'exportAccount' ? await reply.future : signer;
       const SeedVault().exportAccount().ignore();
       await tester.pump();
       return calls.lastWhere((c) => c.method == 'exportAccount').arguments['opId'] as int;
     }
 
-    testWidgets('authorizationEnded(true), a lost reply, then pause locks', (tester) async {
+    testWidgets('lost reply drains, waits for the native owner and permits a fresh unlock', (
+      tester,
+    ) async {
       await unlockedGate(tester);
-      final opId = await pendingExport(tester);
+      final lost = Completer<Object?>();
+      final fresh = Completer<Object?>();
+      final opId = await pendingExport(tester, lost);
+      var idle = false;
+      handler = (call) async => switch (call.method) {
+        'vaultOperationState' => {
+          'idle': idle,
+          'opId': idle ? null : opId,
+          'recoveredReply': idle ? call.arguments['recoveryId'] : 0,
+        },
+        'status' => signer,
+        'unlock' => await fresh.future,
+        _ => null,
+      };
       await authorizationEnded(opId, true);
       background(tester);
-      resume(tester); // Frames are drawn again only after resuming.
+      resume(tester);
+      await tester.pump(const Duration(seconds: 16));
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(calls.where((call) => call.method == 'status'), hasLength(1));
+      final recovery = calls.firstWhere((call) => call.method == 'vaultOperationState');
+      expect(recovery.arguments['opId'], opId);
+
+      idle = true;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unlock to open signer'));
+      await tester.pump();
+      expect(SeedVault.authenticationInProgress, isTrue);
+      lost.complete(['UR:ZCASH-ACCOUNTS/1-1/AB']);
+      await tester.pump();
+      expect(SeedVault.authenticationInProgress, isTrue);
+      await expectLater(
+        const SeedVault().exportAccount(),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'BUSY')),
+      );
+      expect(find.byType(AnimatedUrQr), findsNothing);
+      fresh.complete({'changeDetection': true});
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect((await const SeedVault().status()).hasSigner, isTrue);
     });
 
     testWidgets('pause during the prompt, then authorizationEnded(true), keeps the session', (
       tester,
     ) async {
       await unlockedGate(tester);
-      final opId = await pendingExport(tester);
+      final reply = Completer<Object?>();
+      final opId = await pendingExport(tester, reply);
       background(tester);
       await tester.pump();
       resume(tester);
       await authorizationEnded(opId, true);
+      reply.complete(['UR:ZCASH-ACCOUNTS/1-1/AB']);
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
     });
 
     testWidgets('pause during the prompt, then authorizationEnded(false), locks', (tester) async {
       await unlockedGate(tester);
-      final opId = await pendingExport(tester);
+      final reply = Completer<Object?>();
+      final opId = await pendingExport(tester, reply);
       background(tester);
       await tester.pump();
       resume(tester);
       await authorizationEnded(opId, false);
+      reply.completeError(PlatformException(code: 'AUTH_CANCELLED'));
       await tester.pumpAndSettle();
       expect(find.text('Unlock to open signer'), findsOneWidget);
     });
@@ -325,7 +414,7 @@ void main() {
       await unlockedGate(tester);
       handler = (call) async => call.method == 'exportAccount'
           ? throw PlatformException(code: 'VAULT_INTERRUPTED', message: 'x')
-          : null;
+          : signer;
       await expectLater(const SeedVault().exportAccount(), throwsA(isA<VaultInterrupted>()));
       await tester.pumpAndSettle();
       expect(find.text('Unlock to open signer'), findsOneWidget);
@@ -339,6 +428,221 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Unlock to open signer'), findsOneWidget);
       expect(wipes, 1);
+    });
+
+    Future<void> tapText(WidgetTester tester, String text) async {
+      final target = find.text(text);
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> importSigner(WidgetTester tester) async {
+      resume(tester);
+      await tester.pumpWidget(const SignerApp());
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Get started');
+      expect(find.text('StrongBox secure element'), findsOneWidget);
+      await tapText(tester, 'Continue');
+      await tapText(tester, 'I have a recovery phrase');
+      await tester.enterText(find.byType(TextField), 'public fixture');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Continue');
+      await tapText(tester, 'Continue without passphrase');
+      expect(find.text('Hardware-backed Android Keystore'), findsOneWidget);
+      await tapText(tester, 'Unlock to protect');
+      expect(find.textContaining('Testnet · Hardware-backed Android Keystore'), findsOneWidget);
+    }
+
+    const emptyVault = {'hasSigner': false, 'ready': true, 'protection': 'strongbox'};
+    const phraseInspection = {'count': 12, 'valid': true, 'suggestions': <String>[]};
+
+    for (final lateReply in [false, true]) {
+      testWidgets('setup export relocks on escape from foreground (late reply: $lateReply)', (
+        tester,
+      ) async {
+        var saved = false;
+        var exports = 0;
+        final reply = Completer<Object?>();
+        handler = (call) async => switch (call.method) {
+          'status' => saved ? signer : emptyVault,
+          'inspectPhrase' => phraseInspection,
+          'prepareImport' => {'protection': 'tee'},
+          'save' => () {
+            saved = true;
+            return {'protection': 'tee'};
+          }(),
+          'unlock' => {'changeDetection': true},
+          'exportAccount' => ++exports == 1 ? await reply.future : ['UR:ZCASH-ACCOUNTS/1-1/CD'],
+          _ => null,
+        };
+        await importSigner(tester);
+        await tester.tap(find.text('Connect to Vizor'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        final route = ModalRoute.of(tester.element(find.textContaining('Let Vizor scan')));
+        expect(route, isA<VaultRoute<void>>());
+        expect((route as VaultRoute<void>).allowSnapshotting, isFalse);
+        final export = calls.lastWhere((call) => call.method == 'exportAccount');
+        await authorizationEnded(export.arguments['opId'] as int, true);
+        if (!lateReply) {
+          reply.complete(['UR:ZCASH-ACCOUNTS/1-1/AB']);
+          await tester.pumpAndSettle();
+          expect(find.byType(AnimatedUrQr), findsOneWidget);
+        }
+        background(tester);
+        resume(tester);
+        if (lateReply) reply.complete(['UR:ZCASH-ACCOUNTS/1-1/AB']);
+        final qr = find.byType(AnimatedUrQr, skipOffstage: false);
+        await tester.pump();
+        expect(qr, findsNothing, reason: 'first resumed frame');
+        for (final frame in [16, 64, 128, 250]) {
+          await tester.pump(Duration(milliseconds: frame));
+          expect(qr, findsNothing, reason: 'outgoing route transition');
+        }
+        await tester.pumpAndSettle();
+        expect(find.byType(AnimatedUrQr), findsNothing);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(find.text('Unlock to open signer'), findsOneWidget);
+        expect((await const SeedVault().status()).protection, 'tee');
+        await tapText(tester, 'Unlock to open signer');
+        await tapText(tester, 'Show account QR');
+        expect(tester.widget<AnimatedUrQr>(find.byType(AnimatedUrQr)).parts, [
+          'UR:ZCASH-ACCOUNTS/1-1/CD',
+        ]);
+        expect(exports, 2);
+      });
+    }
+
+    testWidgets('locking cancels setup export queued behind status before native auth', (
+      tester,
+    ) async {
+      var saved = false;
+      final pendingStatus = Completer<Object?>();
+      handler = (call) async => switch (call.method) {
+        'status' => saved ? await pendingStatus.future : emptyVault,
+        'inspectPhrase' => phraseInspection,
+        'prepareImport' => {'protection': 'tee'},
+        'save' => () {
+          saved = true;
+          return {'protection': 'tee'};
+        }(),
+        'unlock' => {'changeDetection': true},
+        'exportAccount' => ['UR:ZCASH-ACCOUNTS/1-1/CD'],
+        _ => null,
+      };
+      await importSigner(tester);
+      await tester.tap(find.text('Connect to Vizor'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(calls.where((call) => call.method == 'status'), hasLength(2));
+      expect(find.textContaining('Let Vizor scan'), findsOneWidget);
+      expect(SeedVault.authenticationInProgress, isFalse);
+      background(tester);
+      resume(tester);
+      pendingStatus.complete(signer);
+      await tester.pumpAndSettle();
+      expect(calls.where((call) => call.method == 'exportAccount'), isEmpty);
+      expect(find.byType(AnimatedUrQr), findsNothing);
+      await tapText(tester, 'Unlock to open signer');
+      await tapText(tester, 'Show account QR');
+      expect(calls.where((call) => call.method == 'exportAccount'), hasLength(1));
+      expect(find.byType(AnimatedUrQr), findsOneWidget);
+    });
+
+    testWidgets(
+      'authorized partial erase cannot be cancelled and recovered status dismisses Home',
+      (tester) async {
+        await unlockedGate(tester);
+        var pending = false;
+        var erased = false;
+        handler = (call) async {
+          if (call.method == 'erase') {
+            pending = true;
+            throw PlatformException(code: 'ERASE_PENDING', message: 'Finish erasing.');
+          }
+          if (call.method == 'status') {
+            erased |= pending;
+            pending = false;
+            if (erased) return {'hasSigner': false, 'ready': true, 'protection': 'tee'};
+          }
+          return signer;
+        };
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        await tapText(tester, 'Erase signer');
+        await tester.ensureVisible(find.byType(CheckboxListTile));
+        await tester.tap(find.byType(CheckboxListTile));
+        await tester.ensureVisible(find.byType(TextField));
+        await tester.enterText(find.byType(TextField), 'erase');
+        await tester.pump();
+        await tapText(tester, 'Erase signer');
+        expect(find.text('Keep signer'), findsNothing);
+        expect(find.text('Finish erasing'), findsOneWidget);
+        Navigator.of(tester.element(find.byType(EraseSignerScreen))).pop();
+        await tester.pumpAndSettle();
+        Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
+        await tester.pumpAndSettle();
+        expect(find.text('Get started'), findsOneWidget);
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(find.byType(SettingsScreen), findsNothing);
+        expect(calls.where((call) => call.method == 'erase'), hasLength(1));
+      },
+    );
+
+    testWidgets('an erase reply after backgrounding reconciles the locked gate', (tester) async {
+      await unlockedGate(tester);
+      final reply = Completer<Object?>();
+      var erased = false;
+      handler = (call) async => switch (call.method) {
+        'erase' => await reply.future,
+        'status' => {'hasSigner': !erased, 'ready': true, 'protection': 'tee'},
+        _ => null,
+      };
+      await tester.tap(find.byTooltip('Settings'));
+      await tester.pumpAndSettle();
+      await tapText(tester, 'Erase signer');
+      await tester.ensureVisible(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'erase');
+      await tester.pump();
+      await tester.tap(find.text('Erase signer'));
+      await tester.pump();
+      final opId = calls.lastWhere((call) => call.method == 'erase').arguments['opId'] as int;
+      await authorizationEnded(opId, true);
+      background(tester);
+      resume(tester);
+      erased = true;
+      reply.completeError(PlatformException(code: 'ERASE_PENDING'));
+      await tester.pumpAndSettle();
+      expect(find.text('Get started'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(find.byType(EraseSignerScreen), findsNothing);
+    });
+
+    testWidgets('pending erase on reopen only offers to finish the authorized cleanup', (
+      tester,
+    ) async {
+      var pending = true;
+      handler = (call) async {
+        if (call.method == 'finishErase') pending = false;
+        if (call.method != 'status') return null;
+        return {
+          'hasSigner': false,
+          'ready': !pending,
+          'erasePending': pending,
+          'protection': 'tee',
+        };
+      };
+      await tester.pumpWidget(const MaterialApp(home: VaultGate()));
+      await tester.pumpAndSettle();
+      expect(find.text('Keep signer'), findsNothing);
+      expect(find.text('Get started'), findsNothing);
+      await tapText(tester, 'Finish erasing');
+      expect(find.text('Get started'), findsOneWidget);
+      expect(calls.map((call) => call.method), ['status', 'finishErase', 'status']);
     });
 
     testWidgets('home shows no change detection chip', (tester) async {

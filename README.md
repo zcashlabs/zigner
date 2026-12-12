@@ -42,7 +42,8 @@ are implemented in Rust and exposed through `flutter_rust_bridge`.
 - Erase a signer only after a backup acknowledgement, typing `erase`, and
   Android authentication. Erase proves authentication with an encryption, never
   decrypts the vault, and destroys both Keystore keys and both encrypted files.
-  An authenticated erase can finish on restart if cleanup was interrupted.
+  When cleanup is interrupted, Zigner resumes the authorized erase and blocks signer
+  access and provisioning until cleanup completes.
 - Export account 0's testnet UFVK as an animated `zcash-accounts` UR.
 - Import that watch-only account into the compatible Vizor desktop prototype.
 - Scan animated `zcash-sign-batch` requests containing compact PCZTs.
@@ -150,18 +151,20 @@ tool/vault_device_test.sh run <device-id> --optical
 
 The build command produces separately verified smoke, bad-registration, and authenticated
 APKs under `build/device-test/`. The runner checks the device identity and APK application
-ID before installation. Start with the Pixel unlocked, USB debugging already authorized,
+ID before installation. It authorizes the two integration phases with a fresh run ID and
+binds the restart to the exact encrypted fixture vault saved in the start phase. Start with
+the Pixel unlocked, USB debugging already authorized,
 and the disposable `org.zcash.airgap.airgapped_zcash_signer.vault_test` package absent.
 The runner installs and cleans up only that package. The suite uses the published BIP-39
 vectors and synthetic, unfunded PCZT fixtures.
 
 Follow the instructions prefixed with `ZIGNER_DEVICE_TEST`. The flow asks for system
 authentication to save, seal, export, sign, unlock, practice backup, and erase. It also asks
-you to cancel two prompts and to press Home and reopen the app once. On the supported
-fingerprint dialog, `ZIGNER_AUTO_CANCEL=true` lets the runner cancel the two expected
-prompts after matching the foreground window, disposable package and biometric request ID.
-For the optical run,
-open `build/device-test/fixture-qr.html` on a second screen. Scan the **Orchard and
+you to cancel two prompts and to press Home and reopen the app during setup export and
+after view-key repair. On the supported fingerprint dialog, `ZIGNER_AUTO_CANCEL=true`
+lets the runner cancel the two expected prompts after matching the foreground window,
+disposable package and biometric request ID. For the optical run, open
+`build/device-test/fixture-qr.html` on a second screen. Scan the **Orchard and
 Ironwood batch** for signing, then switch to **Ironwood payment** when testing review
 after the process restart. Allow camera access in the disposable app when it prompts.
 Omit `--optical` at run time to feed the same fragmented frames into the scanner widget
@@ -189,6 +192,9 @@ The QR protocol uses multipart URs so larger PCZTs and signature responses can
 be transferred without a network connection. Requests are resolved and parsed
 before signing; the phone derives account 0 keys for Zcash testnet and returns
 spend-authorization signatures rather than a complete transaction.
+The scanner admits up to 256 distinct mixed fountain frames per request. If it
+reports that this limit is reached, restart the Vizor animation to show the original
+frames. The scanner can still assemble the request from those frames.
 
 ## Security limitations
 

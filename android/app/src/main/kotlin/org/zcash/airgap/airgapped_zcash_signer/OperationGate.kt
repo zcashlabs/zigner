@@ -95,13 +95,42 @@ internal class OperationGate(
     private var foreground = true
     private var activity: Any? = null
     private var closed = false
+    private var replyRecoveryPending = false
+    private var replyCleanupRunning = false
+    private var recoveredReply = 0
+
+    fun state() =
+        mapOf("idle" to idle(), "opId" to current?.opId, "recoveredReply" to recoveredReply)
+
+    private fun idle() = !closed && current == null && !replyRecoveryPending
+
+    fun recoverReply(id: Int, opId: Int?, clearAfterWork: ((Boolean) -> Unit) -> Unit) {
+        if (closed || id <= recoveredReply || replyCleanupRunning) return
+        replyRecoveryPending = true
+        replyCleanupRunning = true
+        val op = current
+        if (opId != null && op != null && op.opId == opId) {
+            // A mutation past authorization must settle. A discarded unlock must not publish keys.
+            if (op.foregroundOnly || op.phase != Operation.Phase.RUNNING) op.valid.set(false)
+            if (op.phase == Operation.Phase.PROMPTING || op.phase == Operation.Phase.PARKED) {
+                complete(op, Outcome.Interrupted)
+            }
+        }
+        clearAfterWork { cleared ->
+            replyCleanupRunning = false
+            if (cleared) {
+                recoveredReply = id
+                replyRecoveryPending = false
+            }
+        }
+    }
 
     val prompting
         get() = current?.phase == Operation.Phase.PROMPTING
 
     /** Reserves the single operation slot, or returns null if busy. */
     fun reserve(method: String, opId: Int?, reply: Reply): Operation? {
-        if (current != null || closed) return null
+        if (!idle()) return null
         val authenticated = method in AUTHENTICATED
         val deadline = if (authenticated) clock() + OPERATION_BUDGET_MILLIS else Long.MAX_VALUE
         val op = Operation(method, opId, reply, deadline)
@@ -182,7 +211,8 @@ internal class OperationGate(
         val op = current ?: return
         if (
             op.phase == Operation.Phase.PARKED ||
-                (op.foregroundOnly && op.phase == Operation.Phase.RUNNING)
+                (op.foregroundOnly &&
+                    (op.phase == Operation.Phase.PREPARING || op.phase == Operation.Phase.RUNNING))
         )
             op.valid.set(false)
     }

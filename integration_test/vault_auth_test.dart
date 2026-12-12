@@ -40,6 +40,8 @@ void main() {
     final run = VaultDeviceRun(tester);
     await requireIsolatedApp();
     expect(await selfTest.invokeMethod<bool>('nativeReady'), isTrue);
+    final phase = await selfTest.invokeMethod<String>('beginFixtureRun');
+    expect(phase, anyOf('start', 'restart', 'retry'));
     final status = await _vault.status();
     expect(status.ready, isTrue, reason: status.error);
     expect(status.protection, anyOf('strongbox', 'tee'));
@@ -50,14 +52,19 @@ void main() {
     await tester.pumpWidget(const SignerApp());
     await tester.pumpAndSettle();
 
-    if (status.hasSigner) {
+    if (phase == 'restart' || phase == 'retry') {
+      expect(status.hasSigner, isTrue);
+      if (phase == 'restart') expect(status.changeDetection, isTrue);
       await _afterRestart(run);
       run.report('RESTART_REPAIR_BACKUP_ERASE_PASSED');
     } else {
+      expect(status.hasSigner, isFalse);
       await _createAndErase(run);
       await _import(run);
+      await _setupExportRelock(run);
       await _export(run);
       await _sign(run);
+      await selfTest.invokeMethod<void>('completeFixtureStart');
       run.report('CREATE_IMPORT_EXPORT_SIGN_PASSED');
     }
   });
@@ -77,6 +84,7 @@ Future<void> _createAndErase(VaultDeviceRun run) async {
   expect((await _vault.status()).hasSigner, isFalse);
 
   await _protect(run);
+  await run.tap('I’ll do this later');
   expect((await _vault.status()).backupChecked, isTrue);
   await _openErase(run);
   await run.prompt('Erase signer', 'Authenticate to erase the public creation fixture.');
@@ -95,7 +103,6 @@ Future<void> _protect(VaultDeviceRun run) async {
   await run.untilText('One more unlock.');
   await run.prompt('Unlock to finish', 'Authenticate to seal the viewing keys.');
   await run.untilText('Your signer\nis ready.');
-  await run.tap('I’ll do this later');
 }
 
 Future<void> _import(VaultDeviceRun run) async {
@@ -120,14 +127,50 @@ Future<void> _import(VaultDeviceRun run) async {
   expect(saved.backupChecked, isFalse);
 }
 
+Future<void> _setupExportRelock(VaultDeviceRun run) async {
+  await run.prompt('Connect to Vizor', 'Authenticate to export the account directly from setup.');
+  await _checkAccountQr(run);
+  bool? qrOnFirstFrame;
+  final lifecycle = AppLifecycleListener(
+    onResume: () {
+      run.tester.binding.addPostFrameCallback((_) {
+        qrOnFirstFrame ??= find.byType(AnimatedUrQr, skipOffstage: false).evaluate().isNotEmpty;
+      });
+    },
+  );
+  try {
+    run.report('Press Home and reopen the isolated app while the setup account QR is showing.');
+    await run.until(() => qrOnFirstFrame != null, 'First frame after reopening during export');
+    expect(qrOnFirstFrame, isFalse);
+  } finally {
+    lifecycle.dispose();
+  }
+  await run.untilText('Unlock to open signer');
+  await run.until(
+    () => run.tester.binding.lifecycleState == AppLifecycleState.resumed,
+    'Foreground after setup export',
+  );
+  expect(find.byType(AnimatedUrQr), findsNothing);
+  run.report('SETUP_EXPORT_RELOCK_PASSED');
+  await run.prompt(
+    'Unlock to open signer',
+    'Authenticate to open the signer after setup export relocked.',
+  );
+  await run.untilText('Scan a request');
+}
+
 Future<void> _export(VaultDeviceRun run) async {
   await run.prompt('Show account QR', 'Authenticate to show the fixture account QR.');
+  await _checkAccountQr(run);
+  await run.tap('Vizor has it, done');
+}
+
+Future<void> _checkAccountQr(VaultDeviceRun run) async {
   final animation = find.byType(AnimatedUrQr);
   await run.until(() => animation.evaluate().isNotEmpty, 'Account QR');
   expect(run.tester.widget<AnimatedUrQr>(animation).parts, goldenExportParts);
   await run.tester.pump(const Duration(milliseconds: 450));
   expect(find.byType(QrImageView), findsOneWidget);
-  await run.tap('Vizor has it, done');
 }
 
 Future<void> _sign(VaultDeviceRun run) async {

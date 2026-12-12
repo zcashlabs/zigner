@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../util/zec_format.dart';
 import 'home_screen.dart' show RequestRejectedScreen;
@@ -53,7 +54,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
         onPressed: _confirmed
             ? () => Navigator.push<void>(
                 context,
-                MaterialPageRoute(
+                VaultRoute(
                   builder: (_) => ConfirmSignScreen(review: review, cbor: widget.cbor),
                 ),
               )
@@ -346,7 +347,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       Navigator.pushReplacement<void, void>(
         context,
-        MaterialPageRoute(builder: (_) => SignatureScreen(signature: signature)),
+        VaultRoute(builder: (_) => SignatureScreen(signature: signature)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -355,9 +356,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
         // The labels on the review were wrong: never return to it.
         final navigator = Navigator.of(context)..popUntil((r) => r.isFirst);
         unawaited(
-          navigator.push<void>(
-            MaterialPageRoute(builder: (_) => RequestRejectedScreen(reason: message)),
-          ),
+          navigator.push<void>(VaultRoute(builder: (_) => RequestRejectedScreen(reason: message))),
         );
         return;
       }

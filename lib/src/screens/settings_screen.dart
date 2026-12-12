@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
+import '../security/vault_route.dart';
 import '../theme/signer_theme.dart';
 import '../widgets/backup_quiz.dart';
 import 'account_export_screen.dart';
@@ -28,20 +29,16 @@ class SettingsScreen extends StatelessWidget {
         Icons.qr_code_2_rounded,
         'Show account QR',
         'Connect viewing access to Vizor',
-        () => Navigator.push<void>(
-          context,
-          MaterialPageRoute(builder: (_) => const AccountExportScreen()),
-        ),
+        () =>
+            Navigator.push<void>(context, VaultRoute(builder: (_) => const AccountExportScreen())),
       ),
       _row(
         context,
         Icons.fact_check_outlined,
         'Practice backup check',
         'Check three words from your paper',
-        () => Navigator.push<void>(
-          context,
-          MaterialPageRoute(builder: (_) => const PracticeBackupScreen()),
-        ),
+        () =>
+            Navigator.push<void>(context, VaultRoute(builder: (_) => const PracticeBackupScreen())),
       ),
       const Divider(height: 32),
       _row(context, Icons.lock_outline_rounded, 'Lock now', 'Close this signer session', onLock),
@@ -49,7 +46,7 @@ class SettingsScreen extends StatelessWidget {
       OutlinedButton.icon(
         onPressed: () => Navigator.push<void>(
           context,
-          MaterialPageRoute(builder: (_) => EraseSignerScreen(onErased: onErased)),
+          VaultRoute(builder: (_) => EraseSignerScreen(onErased: onErased)),
         ),
         style: OutlinedButton.styleFrom(foregroundColor: SignerColors.destructive),
         icon: const Icon(Icons.delete_outline_rounded),
@@ -241,8 +238,9 @@ class _PracticeBackupScreenState extends State<PracticeBackupScreen> with Widget
 }
 
 class EraseSignerScreen extends StatefulWidget {
-  const EraseSignerScreen({super.key, required this.onErased});
+  const EraseSignerScreen({super.key, required this.onErased, this.pending = false});
   final VoidCallback onErased;
+  final bool pending;
   @override
   State<EraseSignerScreen> createState() => _EraseSignerScreenState();
 }
@@ -250,6 +248,7 @@ class EraseSignerScreen extends StatefulWidget {
 class _EraseSignerScreenState extends State<EraseSignerScreen> {
   final _confirmation = TextEditingController();
   bool _backup = false, _busy = false;
+  late bool _pending = widget.pending;
   String? _error;
   @override
   void dispose() {
@@ -258,23 +257,49 @@ class _EraseSignerScreenState extends State<EraseSignerScreen> {
   }
 
   Future<void> _erase() async {
-    if (!_backup || _confirmation.text != 'erase' || _busy) return;
+    if (_busy || (!_pending && (!_backup || _confirmation.text != 'erase'))) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await const SeedVault().erase(_confirmation.text);
+      const vault = SeedVault();
+      if (_pending) {
+        await vault.finishErase();
+      } else {
+        await vault.erase(_confirmation.text);
+      }
       if (mounted) widget.onErased();
     } catch (e) {
-      if (mounted) setState(() => _error = vaultErrorMessage(e));
+      if (mounted) {
+        setState(() {
+          if (e is PlatformException && e.code == 'ERASE_PENDING') _pending = true;
+          _error = vaultErrorMessage(e);
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  Widget _recoveryPage(BuildContext context) => SignerPage(
+    onBack: _busy || widget.pending ? null : () => Navigator.pop(context),
+    title: 'Finish erasing your signer.',
+    description: 'Erase was authorized. Zigner will finish removing the keys and encrypted files.',
+    footer: FilledButton(
+      onPressed: _busy ? null : _erase,
+      child: Text(_busy ? 'Removing signer…' : 'Finish erasing'),
+    ),
+    children: [if (_error != null) QuietNotice(_error!, warning: true)],
+  );
+
   @override
-  Widget build(BuildContext context) => SignerPage(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: _pending ? _recoveryPage(context) : _confirmationPage(context),
+  );
+
+  Widget _confirmationPage(BuildContext context) => SignerPage(
     onBack: _busy ? null : () => Navigator.pop(context),
     title: 'Erase this signer?',
     description: 'This removes the encryption key and signer from this phone. Recovery requires your words and any extra passphrase.',

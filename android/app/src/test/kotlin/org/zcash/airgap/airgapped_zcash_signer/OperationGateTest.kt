@@ -99,6 +99,98 @@ class OperationGateTest {
     }
 
     @Test
+    fun aTimedOutUnlockCannotLeaveLateViewingKeysOrReleaseAdmissionBeforeCleanup() {
+        val h = Harness()
+        val (op, reply) = h.reserve("unlock")
+        assertTrue(h.prompt(op))
+        h.gate.authenticationSucceeded(op, "cipher", deviceCredential = false)
+        val worker = ArrayDeque<() -> Unit>()
+        var keysLoaded = false
+        // The worker passed its last validity check before the timeout.
+        worker.addLast { keysLoaded = true }
+        val clearAfterWork: ((Boolean) -> Unit) -> Unit = { complete ->
+            worker.addLast {
+                keysLoaded = false
+                complete(true)
+            }
+        }
+        h.gate.recoverReply(1, op.opId, clearAfterWork)
+        h.gate.recoverReply(1, op.opId, clearAfterWork)
+        assertFalse(op.valid.get())
+        worker.removeFirst()()
+        assertTrue(keysLoaded)
+        h.gate.complete(op, Outcome.Success(true))
+        assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
+        assertEquals(false, h.gate.state()["idle"])
+        assertNull(h.gate.reserve("status", null, RecordingReply()))
+        worker.removeFirst()()
+        assertFalse(keysLoaded)
+        assertTrue(worker.isEmpty())
+        assertEquals(true, h.gate.state()["idle"])
+        assertEquals(1, h.gate.state()["recoveredReply"])
+        h.gate.recoverReply(1, op.opId, clearAfterWork)
+        assertTrue(worker.isEmpty())
+    }
+
+    @Test
+    fun aDroppedReplyAfterReleaseStillRequiresSuccessfulCleanup() {
+        val h = Harness()
+        val (op, _) = h.reserve("unlock")
+        h.prompt(op)
+        h.gate.authenticationSucceeded(op, "cipher", deviceCredential = false)
+        h.gate.complete(op, Outcome.Success(true))
+        h.gate.recoverReply(3, op.opId) { complete -> complete(false) }
+        assertEquals(false, h.gate.state()["idle"])
+        assertNull(h.gate.reserve("unlock", 8, RecordingReply()))
+        h.gate.recoverReply(3, op.opId) { complete -> complete(true) }
+        assertEquals(3, h.gate.state()["recoveredReply"])
+        val (fresh, _) = h.reserve("unlock", 8)
+        h.gate.recoverReply(2, op.opId) { error("old cleanup request") }
+        assertTrue(fresh.valid.get())
+    }
+
+    @Test
+    fun abandonedPracticeAndRepairWipeBuffersBeforeAdmissionReopens() {
+        for (method in listOf("practiceBackup", "prepareViewKeys")) {
+            val h = Harness()
+            val (op, reply) = h.reserve(method)
+            h.prompt(op)
+            h.gate.authenticationSucceeded(op, "cipher", deviceCredential = false)
+            val drafts = VaultDrafts()
+            val bytes = byteArrayOf(1, 2, 3)
+            var cleanup: (() -> Unit)? = null
+            h.gate.recoverReply(1, op.opId) { complete ->
+                cleanup = {
+                    drafts.clearDraft()
+                    complete(true)
+                }
+            }
+            // Simulate the authorized operation publishing after the timeout.
+            if (method == "practiceBackup") drafts.draft = Draft(DraftKind.PRACTICE, bytes)
+            else drafts.pendingViewKeys = bytes
+            h.gate.complete(op, Outcome.Success(true))
+            assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
+            assertNull(h.gate.reserve("status", null, RecordingReply()))
+            checkNotNull(cleanup)()
+            assertArrayEquals(ByteArray(bytes.size), bytes)
+            assertNull(drafts.draft)
+            assertNull(drafts.pendingViewKeys)
+            assertNotNull(h.gate.reserve("status", null, RecordingReply()))
+        }
+    }
+
+    @Test
+    fun foregroundWorkStillPreparingCannotPromptAfterABackgroundRoundTrip() {
+        val h = Harness()
+        val (op, reply) = h.reserve("exportAccount")
+        h.gate.background()
+        h.gate.foreground(h.activity)
+        assertFalse(h.prompt(op))
+        assertTrue(h.dispatched.isEmpty())
+        assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
+    }
+
+    @Test
     fun expiryDuringThePromptCancelsOnlyThatPromptAndNeverDecrypts() {
         val h = Harness()
         val (op, reply) = h.reserve()

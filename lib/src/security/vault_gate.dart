@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../rust/api/vizor.dart' as vizor;
 import '../screens/home_screen.dart';
 import '../screens/provision_screen.dart';
+import '../screens/settings_screen.dart';
 import '../theme/signer_theme.dart';
 import 'seed_vault.dart';
 
@@ -26,7 +27,10 @@ class VaultGate extends StatefulWidget {
 }
 
 class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
-  Future<VaultStatus> _status = const SeedVault().status();
+  Future<VaultStatus> _status = _readStatus();
+
+  // A lifecycle transition can supersede this future before Flutter builds its listener.
+  static Future<VaultStatus> _readStatus() => const SeedVault().status()..ignore();
   bool _unlocked = false;
 
   /// What the last unlock reported: whether this session labels change.
@@ -71,26 +75,28 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
   /// whether or not Flutter saw the app pause.
   void _interrupted() {
     _backgroundDuringAuthentication = false;
-    _lock();
+    if (SeedVault.needsStatusReconciliation && !_unlocked) {
+      _erased();
+    } else {
+      _lock();
+    }
   }
 
   void _lock() {
-    // First and unconditionally: the keys go even if the UI is already locked.
+    SeedVault.endSession();
     wipeReviewSession();
     if (!mounted || !_unlocked) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
-    setState(() {
-      _unlocked = false;
-      _sessionDetection = null;
-    });
+    _refresh();
   }
 
   void _refresh({bool provisioned = false}) => setState(() {
     _unlocked = provisioned;
     _sessionDetection = null;
-    _status = const SeedVault().status();
+    _status = _readStatus();
   });
   void _erased() {
+    SeedVault.endSession();
     wipeReviewSession();
     Navigator.of(context).popUntil((r) => r.isFirst);
     _refresh();
@@ -108,8 +114,11 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
         );
       }
       final status = snapshot.data;
-      if (status == null) {
+      if (status == null || snapshot.connectionState == ConnectionState.waiting) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      if (status.erasePending) {
+        return EraseSignerScreen(onErased: _erased, pending: true);
       }
       if (status.hasSigner && status.ready) {
         if (!_unlocked) {

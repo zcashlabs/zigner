@@ -104,7 +104,10 @@ android {
     sourceSets.getByName("test").resources.srcDir("src/main/res/raw")
     // Shared cross-language fixtures (test classpath only; not packaged).
     sourceSets.getByName("test").resources.srcDir("../../test_vectors")
-    if (vaultSelfTest) sourceSets.getByName("debug").java.srcDir("src/vaultTest/kotlin")
+    if (vaultSelfTest) {
+        sourceSets.getByName("debug").java.srcDir("src/vaultTest/kotlin")
+        sourceSets.getByName("test").java.srcDir("src/vaultTestTest/kotlin")
+    }
 }
 
 kotlin {
