@@ -92,6 +92,7 @@ void main() {
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SeedVault.channel, null),
   );
+  bool retried = false;
   Future<void> show(WidgetTester tester, {VaultStatus status = ready}) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -103,7 +104,7 @@ void main() {
         home: ProvisionScreen(
           status: status,
           onProvisioned: () => completed = true,
-          onRetry: () {},
+          onRetry: () => retried = true,
         ),
       ),
     );
@@ -119,22 +120,31 @@ void main() {
   }
 
   Future<void> choose(WidgetTester tester) async {
-    await tap(tester, 'Get started');
+    await tap(tester, 'Skip intro');
     await tap(tester, 'Continue');
   }
 
   Future<void> create(WidgetTester tester) async {
     await choose(tester);
-    await tap(tester, 'Create a new signer');
-    await tap(tester, 'I’m ready, show my words');
+    await tap(tester, 'Create a new wallet');
+    await tap(tester, "I'm ready — show my words");
+  }
+
+  Future<void> enterPublicPhrase(WidgetTester tester) async {
+    await tap(tester, '12 words');
+    for (final (index, word) in publicPhrase.split(' ').indexed) {
+      final field = find.byKey(ValueKey('restore-word-$index'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, word);
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
   }
 
   Future<void> enterImport(WidgetTester tester) async {
     await choose(tester);
-    await tap(tester, 'I have a recovery phrase');
-    await tester.enterText(find.byType(TextField), publicPhrase);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await tap(tester, 'I already have recovery words');
+    await enterPublicPhrase(tester);
     await tap(tester, 'Continue');
   }
 
@@ -173,13 +183,14 @@ void main() {
     await create(tester);
     expect(find.text('word1'), findsNothing);
     expect(
-      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Check my backup')).onPressed,
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, "I've written them all down"))
+          .onPressed,
       isNull,
     );
-    await tap(tester, 'Reveal recovery words');
+    await tap(tester, 'Show my words');
     expect(find.text('word1'), findsOneWidget);
-    await tap(tester, 'I wrote down all 24 words in order.');
-    await tap(tester, 'Check my backup');
+    await tap(tester, "I've written them down");
     await tap(tester, 'wrong');
     expect(verified, 0);
     expect(calls.any((c) => c.method == 'save'), false);
@@ -188,26 +199,25 @@ void main() {
     }
     expect(calls.any((c) => c.method == 'save'), false);
     await tap(tester, 'Continue');
-    await tap(tester, 'Unlock to protect');
+    await tap(tester, 'Lock with fingerprint or PIN');
     expect(calls.where((c) => c.method == 'save'), hasLength(1));
-    expect(completed, false); // Ready screen precedes home.
+    expect(completed, true);
     await tap(tester, 'I’ll do this later');
     expect(completed, true);
   });
   vaultTest('debug skip bypasses the quiz but still requires Android protection', (tester) async {
     await show(tester);
     await create(tester);
-    await tap(tester, 'Reveal recovery words');
-    await tap(tester, 'I wrote down all 24 words in order.');
-    await tap(tester, 'Check my backup');
+    await tap(tester, 'Show my words');
+    await tap(tester, "I've written them down");
     await tap(tester, 'Skip backup check · debug only');
     expect(calls.where((c) => c.method == 'skipBackupCheckForDebug'), hasLength(1));
     expect(calls.any((c) => c.method == 'checkBackupWord'), false);
     expect(calls.any((c) => c.method == 'save'), false);
-    expect(find.text('Your backup\nlooks right.'), findsNothing);
-    await tap(tester, 'Unlock to protect');
+    expect(find.text('Your backup is good.'), findsNothing);
+    await tap(tester, 'Lock with fingerprint or PIN');
     expect(calls.where((c) => c.method == 'save'), hasLength(1));
-    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(find.text('Show this code to Vizor.'), findsOneWidget);
   });
 
   vaultTest('setup remains scrollable with large text on a smaller screen', (tester) async {
@@ -217,7 +227,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 700);
     await tester.pumpAndSettle();
     await create(tester);
-    expect(find.text('Reveal recovery words'), findsOneWidget);
+    expect(find.text('Show my words'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -226,37 +236,39 @@ void main() {
   ) async {
     await show(tester);
     await choose(tester);
-    await tap(tester, 'I have a recovery phrase');
-    final field = tester.widget<TextField>(find.byType(TextField));
+    await tap(tester, 'I already have recovery words');
+    final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(field.enableIMEPersonalizedLearning, false);
     expect(field.autocorrect, false);
     expect(field.enableInteractiveSelection, false);
-    await tester.enterText(find.byType(TextField), 'invalid test phrase');
+    await tester.enterText(find.byType(TextField).first, 'invalid');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue')).onPressed,
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue after all 24 words'))
+          .onPressed,
       isNull,
     );
-    await tester.enterText(find.byType(TextField), publicPhrase);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await enterPublicPhrase(tester);
     await tap(tester, 'Continue');
-    await tap(tester, 'I used an extra passphrase');
+    await tap(tester, 'Yes, I added one');
     await tester.enterText(find.byType(TextField).at(0), 'public-pass');
     await tester.enterText(find.byType(TextField).at(1), 'mismatch');
-    await tap(tester, 'Continue with passphrase');
+    await tap(tester, 'Continue');
     expect(calls.any((c) => c.method == 'prepareImport'), false);
     await tester.enterText(find.byType(TextField).at(1), 'public-pass');
-    await tap(tester, 'Continue with passphrase');
+    await tap(tester, 'Continue');
     expect(
       calls.lastWhere((c) => c.method == 'prepareImport').arguments['passphrase'],
       'public-pass',
     );
     expect(field.controller!.text, isEmpty);
     expect(find.byType(TextField), findsNothing);
-    await tap(tester, 'Unlock to protect');
-    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(find.text('Your recovery words are valid.'), findsOneWidget);
+    await tap(tester, 'Continue');
+    await tap(tester, 'Lock with fingerprint or PIN');
+    expect(find.text('Show this code to Vizor.'), findsOneWidget);
   });
   vaultTest('unavailable hardware blocks setup', (tester) async {
     await show(
@@ -268,13 +280,13 @@ void main() {
         error: 'Set a device PIN first.',
       ),
     );
-    expect(find.text('Create a new signer'), findsNothing);
+    expect(find.text('Create a new wallet'), findsNothing);
     expect(find.text('Set a device PIN first.'), findsOneWidget);
   });
   vaultTest('background abandons recovery words and unsaved draft', (tester) async {
     await show(tester);
     await create(tester);
-    await tap(tester, 'Reveal recovery words');
+    await tap(tester, 'Show my words');
     background(tester);
     await tester.pumpAndSettle();
     expect(find.text('word1'), findsNothing);
@@ -284,13 +296,14 @@ void main() {
   vaultTest('authentication cancellation leaves protect screen retryable', (tester) async {
     await show(tester);
     await enterImport(tester);
-    await tap(tester, 'Continue without passphrase');
+    await tap(tester, 'Continue');
+    await tap(tester, 'Continue');
     cancelAuthentication = true;
-    await tap(tester, 'Unlock to protect');
+    await tap(tester, 'Lock with fingerprint or PIN');
     expect(find.text('Authentication cancelled.'), findsOneWidget);
     expect(completed, false);
     cancelAuthentication = false;
-    await tap(tester, 'Unlock to protect');
+    await tap(tester, 'Lock with fingerprint or PIN');
     await tap(tester, 'I’ll do this later');
     expect(completed, true);
   });
@@ -298,17 +311,19 @@ void main() {
     detectionPending = true;
     await show(tester);
     await enterImport(tester);
-    await tap(tester, 'Continue without passphrase');
-    await tap(tester, 'Unlock to protect');
+    await tap(tester, 'Continue');
+    await tap(tester, 'Continue');
+    await tap(tester, 'Lock with fingerprint or PIN');
     expect(find.text('One more unlock.'), findsOneWidget);
   }
 
   vaultTest('without a pending key, saving goes straight to ready', (tester) async {
     await show(tester);
     await enterImport(tester);
-    await tap(tester, 'Continue without passphrase');
-    await tap(tester, 'Unlock to protect');
-    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    await tap(tester, 'Continue');
+    await tap(tester, 'Continue');
+    await tap(tester, 'Lock with fingerprint or PIN');
+    expect(find.text('Show this code to Vizor.'), findsOneWidget);
     expect(calls.any((c) => c.method == 'sealViewKeys'), false);
   });
   vaultTest('change detection is required: the seal step has no skip', (tester) async {
@@ -317,7 +332,7 @@ void main() {
     expect(find.textContaining('Change detection o'), findsNothing);
     await tap(tester, 'Unlock to finish');
     expect(calls.where((c) => c.method == 'sealViewKeys'), hasLength(1));
-    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(find.text('Show this code to Vizor.'), findsOneWidget);
   });
   vaultTest('cancelling the seal step asks to unlock again', (tester) async {
     await reachDetectStep(tester);
@@ -325,32 +340,33 @@ void main() {
     await tap(tester, 'Unlock to finish');
     expect(find.text(detectionNotOnYet), findsOneWidget);
     expect(find.text('Unlock to finish'), findsOneWidget);
-    expect(find.text('Your signer\nis ready.'), findsNothing);
+    expect(find.text('Show this code to Vizor.'), findsNothing);
     cancelAuthentication = false;
     await tap(tester, 'Unlock to finish');
     expect(calls.where((c) => c.method == 'sealViewKeys'), hasLength(2));
-    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(find.text('Show this code to Vizor.'), findsOneWidget);
   });
   vaultTest('leaving at the seal step keeps the saved signer', (tester) async {
     await reachDetectStep(tester);
     background(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Your signer\nis ready.'), findsOneWidget);
+    expect(retried, isTrue);
+    expect(find.text('Show this code to Vizor.'), findsNothing);
   });
   vaultTest('background during failed validation clears input before reuse', (tester) async {
     await show(tester);
     await enterImport(tester);
     importGate = Completer<void>();
     rejectImport = true;
-    await tester.tap(find.text('Continue without passphrase'));
+    await tester.tap(find.text('Continue'));
     await tester.pump();
     background(tester);
     importGate!.complete();
     await tester.pumpAndSettle();
-    expect(find.text('Create a new signer'), findsOneWidget);
+    expect(find.text('Create a new wallet'), findsOneWidget);
     expect(completed, false);
-    await tap(tester, 'I have a recovery phrase');
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    await tap(tester, 'I already have recovery words');
+    expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, isEmpty);
   });
   vaultTest('privacy shield removes content from rendering and accessibility while inactive', (
     tester,
@@ -369,36 +385,38 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(MaterialApp(home: EraseSignerScreen(onErased: () => completed = true)));
-    final button = find.widgetWithText(FilledButton, 'Erase signer');
+    final button = find.widgetWithText(FilledButton, 'Erase wallet');
     expect(tester.widget<FilledButton>(button).onPressed, isNull);
     await tester.enterText(find.byType(TextField), 'erase');
     expect(tester.widget<FilledButton>(button).onPressed, isNull);
-    await tap(tester, 'I have my recovery words and any extra passphrase backed up.');
+    await tap(tester, 'I have my recovery words and any extra passphrase written down.');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'ERASE');
     cancelAuthentication = true;
-    await tap(tester, 'Erase signer');
+    await tap(tester, 'Erase wallet');
     expect(completed, false);
     cancelAuthentication = false;
-    await tap(tester, 'Erase signer');
+    await tap(tester, 'Erase wallet');
     expect(completed, true);
     expect(calls.lastWhere((c) => c.method == 'erase').arguments['confirmation'], 'erase');
   });
   vaultTest('app opens locked and relocks on background without reading seed', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: VaultGate()));
     await tester.pumpAndSettle();
-    expect(find.text('Unlock to open signer'), findsOneWidget);
-    await tap(tester, 'Unlock to open signer');
-    expect(find.text('All quiet.\nReady when you are.'), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
+    await tap(tester, 'Unlock');
+    expect(find.text('Main account'), findsOneWidget);
     expect(calls.any((c) => c.method == 'readSeed'), false);
     background(tester);
     await tester.pumpAndSettle();
-    expect(find.text('Unlock to open signer'), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
   });
   vaultTest('cancelled system authentication after background also locks the app session', (
     tester,
   ) async {
     await tester.pumpWidget(const MaterialApp(home: VaultGate()));
     await tester.pumpAndSettle();
-    await tap(tester, 'Unlock to open signer');
+    await tap(tester, 'Unlock');
     authGate = Completer<void>();
     cancelAuthentication = true;
     final cancelled = const SeedVault().unlock().catchError((Object _) => false);
@@ -408,6 +426,6 @@ void main() {
     authGate!.complete();
     await cancelled;
     await tester.pumpAndSettle();
-    expect(find.text('Unlock to open signer'), findsOneWidget);
+    expect(find.text('Unlock'), findsOneWidget);
   });
 }

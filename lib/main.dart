@@ -11,7 +11,7 @@ Future<void> main() => runZigner(RustLib.init);
 Future<void> runZigner(Future<void> Function() initRust) async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
-    for (final name in ['manrope', 'inter', 'jetbrainsmono']) {
+    for (final name in ['lora', 'geist', 'geistmono']) {
       yield LicenseEntryWithLineBreaks([
         name,
       ], await rootBundle.loadString('assets/fonts/$name-OFL.txt'));

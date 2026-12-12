@@ -304,7 +304,7 @@ void main() {
       };
       await tester.pumpWidget(const MaterialApp(home: VaultGate()));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Unlock to open signer'));
+      await tester.tap(find.text('Unlock'));
       await tester.pumpAndSettle();
       expect(find.byType(HomeScreen), findsOneWidget);
     }
@@ -365,7 +365,7 @@ void main() {
       idle = true;
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Unlock to open signer'));
+      await tester.tap(find.text('Unlock'));
       await tester.pump();
       expect(SeedVault.authenticationInProgress, isTrue);
       lost.complete(['UR:ZCASH-ACCOUNTS/1-1/AB']);
@@ -407,7 +407,7 @@ void main() {
       await authorizationEnded(opId, false);
       reply.completeError(PlatformException(code: 'AUTH_CANCELLED'));
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.text('Unlock'), findsOneWidget);
     });
 
     testWidgets('VAULT_INTERRUPTED locks even without a pause', (tester) async {
@@ -417,7 +417,7 @@ void main() {
           : signer;
       await expectLater(const SeedVault().exportAccount(), throwsA(isA<VaultInterrupted>()));
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.text('Unlock'), findsOneWidget);
     });
 
     testWidgets('locking wipes the session keys first', (tester) async {
@@ -426,7 +426,7 @@ void main() {
       background(tester);
       resume(tester);
       await tester.pumpAndSettle();
-      expect(find.text('Unlock to open signer'), findsOneWidget);
+      expect(find.text('Unlock'), findsOneWidget);
       expect(wipes, 1);
     });
 
@@ -441,18 +441,27 @@ void main() {
       resume(tester);
       await tester.pumpWidget(const SignerApp());
       await tester.pumpAndSettle();
-      await tapText(tester, 'Get started');
+      await tapText(tester, 'Skip intro');
       expect(find.text('StrongBox secure element'), findsOneWidget);
       await tapText(tester, 'Continue');
-      await tapText(tester, 'I have a recovery phrase');
-      await tester.enterText(find.byType(TextField), 'public fixture');
+      await tapText(tester, 'I already have recovery words');
+      await tapText(tester, '12 words');
+      for (var i = 0; i < 12; i++) {
+        final field = find.byKey(ValueKey('restore-word-$i'));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, i == 11 ? 'about' : 'abandon');
+      }
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
       await tapText(tester, 'Continue');
-      await tapText(tester, 'Continue without passphrase');
+      await tapText(tester, 'Continue');
+      await tapText(tester, 'Continue');
       expect(find.text('Hardware-backed Android Keystore'), findsOneWidget);
-      await tapText(tester, 'Unlock to protect');
-      expect(find.textContaining('Testnet · Hardware-backed Android Keystore'), findsOneWidget);
+      await tester.tap(find.text('Lock with fingerprint or PIN'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.ensureVisible(find.text('Show account code'));
     }
 
     const emptyVault = {'hasSigner': false, 'ready': true, 'protection': 'strongbox'};
@@ -478,10 +487,12 @@ void main() {
           _ => null,
         };
         await importSigner(tester);
-        await tester.tap(find.text('Connect to Vizor'));
+        await tester.tap(find.text('Show account code'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-        final route = ModalRoute.of(tester.element(find.textContaining('Let Vizor scan')));
+        final route = ModalRoute.of(
+          tester.element(find.textContaining('Show this code to Vizor.')),
+        );
         expect(route, isA<VaultRoute<void>>());
         expect((route as VaultRoute<void>).allowSnapshotting, isFalse);
         final export = calls.lastWhere((call) => call.method == 'exportAccount');
@@ -504,10 +515,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(AnimatedUrQr), findsNothing);
         expect(find.byType(HomeScreen), findsNothing);
-        expect(find.text('Unlock to open signer'), findsOneWidget);
+        expect(find.text('Unlock'), findsOneWidget);
         expect((await const SeedVault().status()).protection, 'tee');
-        await tapText(tester, 'Unlock to open signer');
-        await tapText(tester, 'Show account QR');
+        await tapText(tester, 'Unlock');
+        await tapText(tester, 'Connect Vizor');
         expect(tester.widget<AnimatedUrQr>(find.byType(AnimatedUrQr)).parts, [
           'UR:ZCASH-ACCOUNTS/1-1/CD',
         ]);
@@ -533,11 +544,11 @@ void main() {
         _ => null,
       };
       await importSigner(tester);
-      await tester.tap(find.text('Connect to Vizor'));
+      await tester.tap(find.text('Show account code'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(calls.where((call) => call.method == 'status'), hasLength(2));
-      expect(find.textContaining('Let Vizor scan'), findsOneWidget);
+      expect(find.textContaining('Show this code to Vizor.'), findsOneWidget);
       expect(SeedVault.authenticationInProgress, isFalse);
       background(tester);
       resume(tester);
@@ -545,8 +556,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls.where((call) => call.method == 'exportAccount'), isEmpty);
       expect(find.byType(AnimatedUrQr), findsNothing);
-      await tapText(tester, 'Unlock to open signer');
-      await tapText(tester, 'Show account QR');
+      await tapText(tester, 'Unlock');
+      await tapText(tester, 'Connect Vizor');
       expect(calls.where((call) => call.method == 'exportAccount'), hasLength(1));
       expect(find.byType(AnimatedUrQr), findsOneWidget);
     });
@@ -571,20 +582,20 @@ void main() {
         };
         await tester.tap(find.byTooltip('Settings'));
         await tester.pumpAndSettle();
-        await tapText(tester, 'Erase signer');
+        await tapText(tester, 'Erase this wallet');
         await tester.ensureVisible(find.byType(CheckboxListTile));
         await tester.tap(find.byType(CheckboxListTile));
         await tester.ensureVisible(find.byType(TextField));
-        await tester.enterText(find.byType(TextField), 'erase');
+        await tester.enterText(find.byType(TextField), 'ERASE');
         await tester.pump();
-        await tapText(tester, 'Erase signer');
-        expect(find.text('Keep signer'), findsNothing);
+        await tapText(tester, 'Erase wallet');
+        expect(find.text('Keep my wallet'), findsNothing);
         expect(find.text('Finish erasing'), findsOneWidget);
         Navigator.of(tester.element(find.byType(EraseSignerScreen))).pop();
         await tester.pumpAndSettle();
         Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
         await tester.pumpAndSettle();
-        expect(find.text('Get started'), findsOneWidget);
+        expect(find.text('Skip intro'), findsOneWidget);
         expect(find.byType(HomeScreen), findsNothing);
         expect(find.byType(SettingsScreen), findsNothing);
         expect(calls.where((call) => call.method == 'erase'), hasLength(1));
@@ -602,13 +613,13 @@ void main() {
       };
       await tester.tap(find.byTooltip('Settings'));
       await tester.pumpAndSettle();
-      await tapText(tester, 'Erase signer');
+      await tapText(tester, 'Erase this wallet');
       await tester.ensureVisible(find.byType(CheckboxListTile));
       await tester.tap(find.byType(CheckboxListTile));
       await tester.ensureVisible(find.byType(TextField));
-      await tester.enterText(find.byType(TextField), 'erase');
+      await tester.enterText(find.byType(TextField), 'ERASE');
       await tester.pump();
-      await tester.tap(find.text('Erase signer'));
+      await tester.tap(find.text('Erase wallet'));
       await tester.pump();
       final opId = calls.lastWhere((call) => call.method == 'erase').arguments['opId'] as int;
       await authorizationEnded(opId, true);
@@ -617,7 +628,7 @@ void main() {
       erased = true;
       reply.completeError(PlatformException(code: 'ERASE_PENDING'));
       await tester.pumpAndSettle();
-      expect(find.text('Get started'), findsOneWidget);
+      expect(find.text('Skip intro'), findsOneWidget);
       expect(find.byType(HomeScreen), findsNothing);
       expect(find.byType(EraseSignerScreen), findsNothing);
     });
@@ -638,10 +649,10 @@ void main() {
       };
       await tester.pumpWidget(const MaterialApp(home: VaultGate()));
       await tester.pumpAndSettle();
-      expect(find.text('Keep signer'), findsNothing);
-      expect(find.text('Get started'), findsNothing);
+      expect(find.text('Keep my wallet'), findsNothing);
+      expect(find.text('Skip intro'), findsNothing);
       await tapText(tester, 'Finish erasing');
-      expect(find.text('Get started'), findsOneWidget);
+      expect(find.text('Skip intro'), findsOneWidget);
       expect(calls.map((call) => call.method), ['status', 'finishErase', 'status']);
     });
 

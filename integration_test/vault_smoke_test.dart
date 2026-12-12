@@ -28,13 +28,13 @@ void main() {
     );
     await tester.pumpWidget(const SignerApp());
     await tester.pumpAndSettle();
-    expect(find.text('Zigner'), findsOneWidget);
-    await run.tap('Get started');
+    if (!status.introSeen) await run.tap('Skip intro');
     expect(find.text(status.protectionLabel), findsOneWidget);
-    expect(find.text('Development connection enabled'), findsOneWidget);
+    expect(status.internetPermission, isTrue);
+    expect(find.text('Screen lock is on'), findsOneWidget);
     await run.tap('Continue');
-    expect(find.text('Create a new signer'), findsOneWidget);
-    expect(find.text('I have a recovery phrase'), findsOneWidget);
+    expect(find.text('Create a new wallet'), findsOneWidget);
+    expect(find.text('I already have recovery words'), findsOneWidget);
     run.report('HARDWARE_AND_STARTUP_PASSED (${status.protection})');
   });
 }

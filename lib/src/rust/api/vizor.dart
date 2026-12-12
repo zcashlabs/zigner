@@ -7,9 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `classes`, `decode_batch`, `derive_view_keys_from_payload`, `derive_view_keys_with`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `fee_is_high`, `label`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `review_digest`, `review_unlabelled`, `review_with`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`, `within_money_supply`, `zip317_conventional_fee`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `ReviewedRequest`, `Reviewed`, `ScanSession`, `SignedBatch`, `SpendPlan`, `TransactionRecipients`, `VerifiedOutput`, `VerifiedTransaction`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `batch_result_cbor`, `check_response_size`, `classes`, `decode_batch`, `derive_view_keys_from_payload`, `derive_view_keys_with`, `describe_verify_error`, `display_address`, `encode_ur_parts`, `export_account_from_payload`, `export_account_with`, `fee_from_balances`, `fee_is_high`, `label`, `parse`, `recover_memo`, `reject_unreviewable_pools`, `require_empty_balance`, `response_fragments`, `review_digest`, `review_unlabelled`, `review_with`, `sign_batch_from_payload`, `sign_batch_with`, `sign_bundle`, `signable_action_indices`, `spend_plan`, `unverifiable_bundle`, `verify_action`, `verify_bundle`, `verify_transaction`, `within_money_supply`, `zip317_conventional_fee`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CompactSignError`, `DisplayedMemo`, `ReviewedRequest`, `Reviewed`, `ScanSession`, `SignedBatch`, `SpendPlan`, `TransactionRecipients`, `VerifiedOutput`, `VerifiedTransaction`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 void resetVizorScan() => RustLib.instance.api.crateApiVizorResetVizorScan();
 
@@ -129,6 +129,18 @@ class BatchReview {
           highFee == other.highFee;
 }
 
+/// What an output's memo holds (ZIP 302).
+enum MemoKind {
+  /// No memo.
+  none,
+
+  /// UTF-8 text.
+  text,
+
+  /// Bytes that are not text: arbitrary data or a format not yet defined.
+  binary,
+}
+
 /// Who an output pays, judged only with keys derived from Zigner's own seed.
 enum OutputKind {
   /// Not an address of this signer's account: the money leaves it.
@@ -154,6 +166,12 @@ class ReviewedOutput {
   final BigInt valueZat;
   final String address;
   final OutputKind kind;
+  final MemoKind memoKind;
+
+  /// The memo, decrypted from the note ciphertext the transaction carries:
+  /// the text, or for a binary memo its bytes in hex without the trailing
+  /// zero padding. Empty when there is no memo.
+  final String memo;
 
   const ReviewedOutput({
     required this.transaction,
@@ -161,6 +179,8 @@ class ReviewedOutput {
     required this.valueZat,
     required this.address,
     required this.kind,
+    required this.memoKind,
+    required this.memo,
   });
 
   @override
@@ -169,7 +189,9 @@ class ReviewedOutput {
       ironwood.hashCode ^
       valueZat.hashCode ^
       address.hashCode ^
-      kind.hashCode;
+      kind.hashCode ^
+      memoKind.hashCode ^
+      memo.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -180,7 +202,9 @@ class ReviewedOutput {
           ironwood == other.ironwood &&
           valueZat == other.valueZat &&
           address == other.address &&
-          kind == other.kind;
+          kind == other.kind &&
+          memoKind == other.memoKind &&
+          memo == other.memo;
 }
 
 class UrScanProgress {

@@ -10,6 +10,10 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.telephony.TelephonyManager
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -76,6 +80,7 @@ internal class SeedVaultChannel(
     private val drafts = VaultDrafts()
     private val metadata =
         activity.getSharedPreferences("zigner-vault-metadata", android.content.Context.MODE_PRIVATE)
+    private val preferences = activity.getSharedPreferences("zigner-display", android.content.Context.MODE_PRIVATE)
     private val eraseCoordinator =
         EraseCoordinator(
             markerExists = { eraseMarker.hasCommittedData() },
@@ -160,6 +165,44 @@ internal class SeedVaultChannel(
     private fun handle(op: Operation, call: MethodCall) {
         when (call.method) {
             "selfTestApplicationId" -> selfTestApplicationId(op)
+            "appearance" -> succeed(op, preferences.getString("appearance", "system"))
+            "setAppearance" -> {
+                val mode = call.argument<String>("mode")
+                userRequire(mode in listOf("light", "dark", "system")) { "Choose a supported appearance." }
+                userCheck(preferences.edit().putString("appearance", mode).commit()) { "Could not save appearance." }
+                succeed(op, null)
+            }
+            "finishIntro" -> {
+                userCheck(preferences.edit().putBoolean("introSeen", true).commit()) { "Could not save intro progress." }
+                succeed(op, null)
+            }
+            "connections" -> {
+                val airplane = Settings.Global.getInt(
+                    activity.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0
+                ) == 1
+                val wifi = activity.applicationContext.getSystemService(WifiManager::class.java)
+                    ?.isWifiEnabled == true
+                val mobileData = !airplane && try {
+                    activity.getSystemService(TelephonyManager::class.java)?.isDataEnabled == true
+                } catch (_: UnsupportedOperationException) {
+                    false
+                } catch (_: IllegalStateException) {
+                    false
+                }
+                val connectivity = activity.getSystemService(ConnectivityManager::class.java)
+                // A VPN only carries traffic over another network, and can stay
+                // registered after airplane mode drops that network: count only
+                // the networks underneath it (Bluetooth tethering, Ethernet, …).
+                @Suppress("DEPRECATION")
+                val linked = connectivity.allNetworks.any { network ->
+                    connectivity.getNetworkCapabilities(network)?.let {
+                        it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                            !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                    } == true
+                }
+                val online = wifi || mobileData || linked
+                succeed(op, mapOf("airplane" to airplane, "online" to online, "wifi" to wifi))
+            }
             "status" -> status(op)
             "generate" -> generate(op, call)
             "inspectPhrase" ->
@@ -167,11 +210,16 @@ internal class SeedVaultChannel(
             "checkBackupWord" -> checkBackupWord(op, call)
             "restartBackupCheck" -> restartBackupCheck(op)
             "skipBackupCheckForDebug" -> skipBackupCheck(op)
-            "openSecuritySettings" ->
+            "openSecuritySettings", "openQuickSettings" ->
                 main.post {
                     val outcome =
                         try {
-                            activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                            val action = if (call.method == "openQuickSettings") {
+                                Settings.ACTION_AIRPLANE_MODE_SETTINGS
+                            } else {
+                                Settings.ACTION_SECURITY_SETTINGS
+                            }
+                            activity.startActivity(Intent(action))
                             Outcome.Success(null)
                         } catch (e: Exception) {
                             failure(e)
@@ -228,6 +276,7 @@ internal class SeedVaultChannel(
             return
         }
         val exists = file.hasCommittedData()
+        val screenLock = activity.getSystemService(KeyguardManager::class.java).isDeviceSecure
         try {
             requireDeviceLock()
             val info =
@@ -243,6 +292,9 @@ internal class SeedVaultChannel(
                     "changeDetection" to
                         (exists && viewKeyPrecheck() is ViewKeyPrecheck.State.Ready),
                     "backupChecked" to (exists && metadata.getBoolean("backupChecked", false)),
+                    "version" to BuildConfig.VERSION_NAME,
+                    "screenLock" to screenLock,
+                    "introSeen" to preferences.getBoolean("introSeen", false),
                     "internetPermission" to
                         (activity.checkSelfPermission(android.Manifest.permission.INTERNET) ==
                             PackageManager.PERMISSION_GRANTED),
@@ -257,6 +309,9 @@ internal class SeedVaultChannel(
                     "protection" to "unavailable",
                     "error" to VaultMessages.safe(e),
                     "backupChecked" to (exists && metadata.getBoolean("backupChecked", false)),
+                    "version" to BuildConfig.VERSION_NAME,
+                    "screenLock" to screenLock,
+                    "introSeen" to preferences.getBoolean("introSeen", false),
                     "internetPermission" to
                         (activity.checkSelfPermission(android.Manifest.permission.INTERNET) ==
                             PackageManager.PERMISSION_GRANTED),

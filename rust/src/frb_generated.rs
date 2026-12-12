@@ -380,6 +380,19 @@ impl SseDecode for Vec<crate::api::vizor::ReviewedOutput> {
     }
 }
 
+impl SseDecode for crate::api::vizor::MemoKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::vizor::MemoKind::None,
+            1 => crate::api::vizor::MemoKind::Text,
+            2 => crate::api::vizor::MemoKind::Binary,
+            _ => unreachable!("Invalid variant for MemoKind: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -424,12 +437,16 @@ impl SseDecode for crate::api::vizor::ReviewedOutput {
         let mut var_valueZat = <u64>::sse_decode(deserializer);
         let mut var_address = <String>::sse_decode(deserializer);
         let mut var_kind = <crate::api::vizor::OutputKind>::sse_decode(deserializer);
+        let mut var_memoKind = <crate::api::vizor::MemoKind>::sse_decode(deserializer);
+        let mut var_memo = <String>::sse_decode(deserializer);
         return crate::api::vizor::ReviewedOutput {
             transaction: var_transaction,
             ironwood: var_ironwood,
             value_zat: var_valueZat,
             address: var_address,
             kind: var_kind,
+            memo_kind: var_memoKind,
+            memo: var_memo,
         };
     }
 }
@@ -592,6 +609,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::simple::DemoSignature>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::vizor::MemoKind {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::None => 0.into_dart(),
+            Self::Text => 1.into_dart(),
+            Self::Binary => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::vizor::MemoKind {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::vizor::MemoKind>
+    for crate::api::vizor::MemoKind
+{
+    fn into_into_dart(self) -> crate::api::vizor::MemoKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::vizor::OutputKind {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -620,6 +656,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::vizor::ReviewedOutput {
             self.value_zat.into_into_dart().into_dart(),
             self.address.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.memo_kind.into_into_dart().into_dart(),
+            self.memo.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -768,6 +806,23 @@ impl SseEncode for Vec<crate::api::vizor::ReviewedOutput> {
     }
 }
 
+impl SseEncode for crate::api::vizor::MemoKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::vizor::MemoKind::None => 0,
+                crate::api::vizor::MemoKind::Text => 1,
+                crate::api::vizor::MemoKind::Binary => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for Option<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -814,6 +869,8 @@ impl SseEncode for crate::api::vizor::ReviewedOutput {
         <u64>::sse_encode(self.value_zat, serializer);
         <String>::sse_encode(self.address, serializer);
         <crate::api::vizor::OutputKind>::sse_encode(self.kind, serializer);
+        <crate::api::vizor::MemoKind>::sse_encode(self.memo_kind, serializer);
+        <String>::sse_encode(self.memo, serializer);
     }
 }
 

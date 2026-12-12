@@ -126,14 +126,21 @@ if application.get(android + "debuggable", "false") != "false":
     sys.exit("release must not be debuggable")
 if root.get("package") != "org.zcash.airgap.airgapped_zcash_signer":
     sys.exit("unexpected release application id")
-offline = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}
+state_permissions = {"android.permission.ACCESS_NETWORK_STATE", "android.permission.ACCESS_WIFI_STATE"}
+forbidden = {
+    "android.permission.INTERNET",
+    "android.permission.CHANGE_NETWORK_STATE",
+    "android.permission.CHANGE_WIFI_STATE",
+}
 permissions = {
     node.get(android + "name")
     for node in root
     if node.tag.startswith("uses-permission")
 }
-if permissions & offline:
-    sys.exit(f"release declares network permissions: {permissions & offline}")
+if permissions & forbidden:
+    sys.exit(f"release declares forbidden network permissions: {permissions & forbidden}")
+if state_permissions - permissions:
+    sys.exit(f"missing connection indicator permissions: {state_permissions - permissions}")
 PY_MANIFEST
 then ok "release manifest has the production ID, offline permissions and backup restrictions"
 else fail "release manifest validation"; fi

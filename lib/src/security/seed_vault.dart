@@ -11,13 +11,18 @@ class VaultStatus {
     this.error,
     this.backupChecked = false,
     this.internetPermission = true,
+    this.version,
+    this.introSeen = false,
+    this.screenLock,
     this.changeDetection = false,
     this.erasePending = false,
   });
   final bool hasSigner;
   final bool ready;
   final String protection;
-  final String? error;
+  final String? error, version;
+  final bool introSeen;
+  final bool? screenLock;
   final bool backupChecked, internetPermission, erasePending;
 
   /// Whether the encrypted viewing-key file is stored, so unlocking loads the
@@ -31,6 +36,9 @@ class VaultStatus {
     error: error,
     backupChecked: backupChecked,
     internetPermission: internetPermission,
+    version: version,
+    introSeen: introSeen,
+    screenLock: screenLock,
     changeDetection: on,
     erasePending: erasePending,
   );
@@ -313,6 +321,23 @@ class SeedVault {
   static Future<Map<String, dynamic>?> _authMap(String method) async =>
       (await _authenticate<Map<Object?, Object?>>(method))?.cast<String, dynamic>();
 
+  Future<String> appearance() async => await _invoke<String>('appearance') ?? 'system';
+  Future<void> setAppearance(String mode) => _invoke<void>('setAppearance', {'mode': mode});
+
+  Future<void> finishIntro() => _invoke<void>('finishIntro');
+
+  Future<void> openQuickSettings() => _invoke<void>('openQuickSettings');
+
+  Future<({bool airplane, bool online, bool wifi})?> connections() async {
+    final data = await _map('connections');
+    if (data == null) return null;
+    return (
+      airplane: data['airplane'] == true,
+      online: data['online'] == true,
+      wifi: data['wifi'] == true,
+    );
+  }
+
   Future<VaultStatus> status() async {
     final data = await _map('status');
     if (data == null || data['hasSigner'] is! bool || data['ready'] is! bool) {
@@ -325,6 +350,9 @@ class SeedVault {
       error: data['error'] as String?,
       backupChecked: data['backupChecked'] == true,
       internetPermission: data['internetPermission'] != false,
+      version: data['version'] as String?,
+      introSeen: data['introSeen'] == true,
+      screenLock: data['screenLock'] as bool?,
       changeDetection: data['changeDetection'] == true,
       erasePending: data['erasePending'] == true,
     );

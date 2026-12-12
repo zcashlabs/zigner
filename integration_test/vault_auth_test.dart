@@ -71,15 +71,14 @@ void main() {
 }
 
 Future<void> _createAndErase(VaultDeviceRun run) async {
-  await _beginSetup(run, 'Create a new signer');
-  await run.tap('I’m ready, show my words');
-  await run.tap('Reveal recovery words');
-  await run.tap('I wrote down all 24 words in order.');
-  await run.tap('Check my backup');
+  await _beginSetup(run, 'Create a new wallet');
+  await run.tap("I'm ready — show my words");
+  await run.tap('Show my words');
+  await run.tap("I've written them down");
   await _answerQuiz(run, [...List.filled(23, 'abandon'), 'art'], tryWrongWord: true);
 
   await run.tap('Continue');
-  await run.prompt('Unlock to protect', 'Cancel the first save prompt.');
+  await run.prompt('Lock with fingerprint or PIN', 'Cancel the first save prompt.');
   await run.untilTextContaining('Authentication was cancelled');
   expect((await _vault.status()).hasSigner, isFalse);
 
@@ -87,39 +86,43 @@ Future<void> _createAndErase(VaultDeviceRun run) async {
   await run.tap('I’ll do this later');
   expect((await _vault.status()).backupChecked, isTrue);
   await _openErase(run);
-  await run.prompt('Erase signer', 'Authenticate to erase the public creation fixture.');
-  await run.untilText('Get started');
+  await run.prompt('Erase wallet', 'Authenticate to erase the public creation fixture.');
+  await run.untilText('Is this phone ready to be a vault?');
   await expectNoVaultArtifacts();
 }
 
 Future<void> _beginSetup(VaultDeviceRun run, String choice) async {
-  await run.tap('Get started');
+  if (!(await _vault.status()).introSeen) await run.tap('Skip intro');
   await run.tap('Continue');
   await run.tap(choice);
 }
 
 Future<void> _protect(VaultDeviceRun run) async {
-  await run.prompt('Unlock to protect', 'Authenticate to save the public fixture.');
+  await run.prompt('Lock with fingerprint or PIN', 'Authenticate to save the public fixture.');
   await run.untilText('One more unlock.');
   await run.prompt('Unlock to finish', 'Authenticate to seal the viewing keys.');
-  await run.untilText('Your signer\nis ready.');
+  await run.untilText('Show this code to Vizor.');
 }
 
 Future<void> _import(VaultDeviceRun run) async {
   final tester = run.tester;
-  await _beginSetup(run, 'I have a recovery phrase');
-  await tester.enterText(find.byType(TextField), _importWords.join(' '));
+  await _beginSetup(run, 'I already have recovery words');
+  await run.tap('12 words');
+  for (final (index, word) in _importWords.indexed) {
+    final field = find.byKey(ValueKey('restore-word-$index'));
+    await tester.ensureVisible(field);
+    await tester.enterText(field, word);
+  }
   await run.until(
-    () =>
-        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue')).onPressed !=
-        null,
+    () => tester.widget<FilledButton>(find.byType(FilledButton)).onPressed != null,
     'Public BIP-39 phrase validation',
   );
   await run.tap('Continue');
-  await run.tap('I used an extra passphrase');
+  await run.tap('Yes, I added one');
   await tester.enterText(find.byType(TextField).at(0), 'TREZOR');
   await tester.enterText(find.byType(TextField).at(1), 'TREZOR');
-  await run.tap('Continue with passphrase');
+  await run.tap('Continue');
+  await run.tap('Continue');
   await _protect(run);
   final saved = await _vault.status();
   expect(saved.hasSigner, isTrue);
@@ -128,7 +131,8 @@ Future<void> _import(VaultDeviceRun run) async {
 }
 
 Future<void> _setupExportRelock(VaultDeviceRun run) async {
-  await run.prompt('Connect to Vizor', 'Authenticate to export the account directly from setup.');
+  await run.tester.pumpAndSettle();
+  await run.prompt('Show account code', 'Authenticate to export the account directly from setup.');
   await _checkAccountQr(run);
   bool? qrOnFirstFrame;
   final lifecycle = AppLifecycleListener(
@@ -145,24 +149,24 @@ Future<void> _setupExportRelock(VaultDeviceRun run) async {
   } finally {
     lifecycle.dispose();
   }
-  await run.untilText('Unlock to open signer');
+  await run.untilText('Unlock');
   await run.until(
     () => run.tester.binding.lifecycleState == AppLifecycleState.resumed,
     'Foreground after setup export',
   );
   expect(find.byType(AnimatedUrQr), findsNothing);
   run.report('SETUP_EXPORT_RELOCK_PASSED');
-  await run.prompt(
-    'Unlock to open signer',
-    'Authenticate to open the signer after setup export relocked.',
-  );
-  await run.untilText('Scan a request');
+  await run.prompt('Unlock', 'Authenticate to open the signer after setup export relocked.');
+  await run.untilText('Sign a payment');
 }
 
 Future<void> _export(VaultDeviceRun run) async {
-  await run.prompt('Show account QR', 'Authenticate to show the fixture account QR.');
+  await run.tester.pumpAndSettle();
+  await run.tapFinder(find.byTooltip('Settings'));
+  await run.prompt('Connect Vizor', 'Authenticate to show the fixture account QR.');
   await _checkAccountQr(run);
-  await run.tap('Vizor has it, done');
+  await run.tap('Vizor has it — done');
+  await run.tapFinder(find.byTooltip('Go back'));
 }
 
 Future<void> _checkAccountQr(VaultDeviceRun run) async {
@@ -191,9 +195,8 @@ Future<void> _sign(VaultDeviceRun run) async {
   ]);
 
   await run.tap(confirmationLabel(review));
-  await run.tap('Continue to signing');
-  await run.prompt('Unlock to sign', 'Cancel the first signing prompt.');
-  final locked = find.text('Unlock to open signer');
+  await run.prompt('Approve and sign', 'Cancel the first signing prompt.');
+  final locked = find.text('Unlock');
   await run.until(
     () =>
         find.textContaining('Authentication was cancelled').evaluate().isNotEmpty ||
@@ -202,13 +205,12 @@ Future<void> _sign(VaultDeviceRun run) async {
   );
   expect(find.byType(SignatureScreen), findsNothing);
   if (locked.evaluate().isNotEmpty) {
-    await run.prompt('Unlock to open signer', 'Authenticate to retry after backgrounding.');
-    await run.untilText('Scan a request');
+    await run.prompt('Unlock', 'Authenticate to retry after backgrounding.');
+    await run.untilText('Sign a payment');
     await _scanRequest(run, parts: mixedBatchFixtureParts);
     await run.tap(confirmationLabel(review));
-    await run.tap('Continue to signing');
   }
-  await run.prompt('Unlock to sign', 'Authenticate to sign the public PCZT fixture.');
+  await run.prompt('Approve and sign', 'Authenticate to sign the public PCZT fixture.');
   await run.until(() => find.byType(SignatureScreen).evaluate().isNotEmpty, 'Signature QR');
   final signature = run.tester.widget<SignatureScreen>(find.byType(SignatureScreen)).signature;
   expect(signature.requestIdHex, mixedBatchFixtureId);
@@ -220,7 +222,7 @@ Future<void> _sign(VaultDeviceRun run) async {
     'requestIdHex': signature.requestIdHex,
     'urParts': signature.urParts,
   };
-  await run.tap('Done');
+  await run.tap('Vizor has it — done');
 }
 
 Future<void> _scanRequest(VaultDeviceRun run, {required List<String> parts}) async {
@@ -231,7 +233,7 @@ Future<void> _scanRequest(VaultDeviceRun run, {required List<String> parts}) asy
       (_) async => 'denied',
     );
   }
-  await run.tap('Scan a request');
+  await run.tap('Sign a payment');
   if (_useOpticalCamera) {
     run.report('Allow the isolated app camera and scan the ${parts.length}-frame fixture.');
   } else {
@@ -251,17 +253,17 @@ Future<void> _scanRequest(VaultDeviceRun run, {required List<String> parts}) asy
 }
 
 Future<void> _afterRestart(VaultDeviceRun run) async {
-  expect(find.text('Unlock to open signer'), findsOneWidget);
+  expect(find.text('Unlock'), findsOneWidget);
   expect((await _vault.status()).backupChecked, isFalse);
   expect(await selfTest.invokeMethod<bool>('dropViewFile'), isTrue);
 
-  await run.prompt('Unlock to open signer', 'Authenticate after restarting with a lost view file.');
+  await run.prompt('Unlock', 'Authenticate after restarting with a lost view file.');
   await run.until(() => SeedVault.authenticationInProgress, 'Outstanding unlock');
   await expectLater(
     SeedVault.channel.invokeMethod<void>('status'),
     throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'BUSY')),
   );
-  await run.untilText('Scan a request');
+  await run.untilText('Sign a payment');
   await _scanRequest(run, parts: signBatchFixtureParts);
   expect(run.tester.widget<ReviewScreen>(find.byType(ReviewScreen)).review.labelled, isFalse);
   await run.tap('Turn it on');
@@ -276,37 +278,37 @@ Future<void> _afterRestart(VaultDeviceRun run) async {
   await _export(run);
 
   run.report('Press Home, then reopen the isolated app to verify relocking.');
-  await run.untilText('Unlock to open signer');
+  await run.untilText('Unlock');
   await run.until(
     () => run.tester.binding.lifecycleState == AppLifecycleState.resumed,
     'Foreground after relock',
   );
-  await run.prompt('Unlock to open signer', 'Authenticate to reopen the repaired signer.');
-  await run.untilText('Scan a request');
+  await run.prompt('Unlock', 'Authenticate to reopen the repaired signer.');
+  await run.untilText('Sign a payment');
 
   await run.tapFinder(find.byTooltip('Settings'));
   await run.tap('Practice backup check');
-  await run.prompt('Unlock to check backup', 'Authenticate to practice the public paper backup.');
+  await run.prompt('Unlock', 'Authenticate to practice the public paper backup.');
   await run.until(() => find.byType(BackupQuiz).evaluate().isNotEmpty, 'Backup practice');
   await _answerQuiz(run, _importWords);
   await run.tap('Done');
   expect((await _vault.status()).backupChecked, isTrue);
 
-  await run.tap('Erase signer');
-  await run.tap('Keep signer');
+  await run.tap('Erase this wallet');
+  await run.tap('Keep my wallet');
   expect((await _vault.status()).hasSigner, isTrue);
   await _openErase(run, fromSettings: true);
-  await run.prompt('Erase signer', 'Authenticate to erase the imported fixture.');
-  await run.untilText('Get started');
+  await run.prompt('Erase wallet', 'Authenticate to erase the imported fixture.');
+  await run.untilText('Is this phone ready to be a vault?');
   await expectNoVaultArtifacts();
   expect((await _vault.status()).hasSigner, isFalse);
 }
 
 Future<void> _openErase(VaultDeviceRun run, {bool fromSettings = false}) async {
   if (!fromSettings) await run.tapFinder(find.byTooltip('Settings'));
-  await run.tap('Erase signer');
+  await run.tap('Erase this wallet');
   await run.tapFinder(find.byType(CheckboxListTile));
-  await run.tester.enterText(find.byType(TextField), 'erase');
+  await run.tester.enterText(find.byType(TextField), 'ERASE');
   await run.tester.pump();
 }
 
@@ -323,10 +325,10 @@ Future<void> _answerQuiz(
         find.descendant(of: quiz, matching: find.widgetWithText(OutlinedButton, word));
     if (index == 0 && tryWrongWord) {
       await run.tapFinder(button(question.choices.firstWhere((word) => word != answer)));
-      expect(find.textContaining('That word doesn’t match'), findsOneWidget);
+      expect(find.textContaining("That's not word #"), findsOneWidget);
       expect((await _vault.status()).hasSigner, isFalse);
     }
     await run.tapFinder(button(answer));
   }
-  await run.untilText('Your backup\nlooks right.');
+  await run.untilText('Your backup is good.');
 }

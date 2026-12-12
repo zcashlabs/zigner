@@ -5,6 +5,7 @@ import '../screens/home_screen.dart';
 import '../screens/provision_screen.dart';
 import '../screens/settings_screen.dart';
 import '../theme/signer_theme.dart';
+import '../widgets/vault_illustration.dart';
 import 'seed_vault.dart';
 
 /// Wipes the viewing keys held in Rust for the unlocked session. Replaced in
@@ -36,6 +37,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
   /// What the last unlock reported: whether this session labels change.
   bool? _sessionDetection;
   bool _backgroundDuringAuthentication = false;
+  bool _needsRetryOnResume = false;
   @override
   void initState() {
     super.initState();
@@ -54,6 +56,9 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _needsRetryOnResume) {
+      _refresh();
+    }
     if ((state == AppLifecycleState.paused || state == AppLifecycleState.detached) && _unlocked) {
       if (SeedVault.authenticationInProgress) {
         // A system credential Activity may pause Flutter. Keep its route until
@@ -117,6 +122,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
       if (status == null || snapshot.connectionState == ConnectionState.waiting) {
         return const Scaffold(body: Center(child: CircularProgressIndicator()));
       }
+      _needsRetryOnResume = !status.ready;
       if (status.erasePending) {
         return EraseSignerScreen(onErased: _erased, pending: true);
       }
@@ -174,31 +180,45 @@ class _UnlockScreenState extends State<UnlockScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SignerPage(
-    header: const Row(
-      children: [
-        Expanded(child: ZignerBrand()),
-        SizedBox(width: 12),
-        TestnetBadge(),
-      ],
-    ),
-    title: 'Welcome back.',
-    description: 'Your signer is right here, protected on this phone.',
-    footer: FilledButton.icon(
-      onPressed: _busy ? null : _unlock,
-      icon: const Icon(Icons.fingerprint_rounded),
-      label: Text(_busy ? 'Waiting for Android…' : 'Unlock to open signer'),
-    ),
-    children: [
-      const Padding(
-        padding: EdgeInsets.symmetric(vertical: 56),
-        child: Icon(Icons.fingerprint_rounded, size: 88, color: SignerColors.mint),
+  Widget build(BuildContext context) => Theme(
+    data: ZignerTheme.build(Brightness.dark),
+    child: Builder(
+      builder: (context) => SignerPage(
+        header: const Row(
+          children: [
+            Expanded(child: ZignerBrand()),
+            SizedBox(width: 12),
+            SignerChip('Locked'),
+          ],
+        ),
+        footer: FilledButton.icon(
+          onPressed: _busy ? null : _unlock,
+          style: ZignerTheme.goldButton,
+          icon: const Icon(Icons.fingerprint_rounded, size: 20),
+          label: Text(_busy ? 'Waiting for Android…' : 'Unlock'),
+        ),
+        children: [
+          SizedBox(height: (MediaQuery.sizeOf(context).height * .24).clamp(60.0, 200.0)),
+          const VaultIllustration(VaultIllustrationKind.lock, width: 260, height: 160),
+          const SizedBox(height: 18),
+          Text(
+            'Zigner is locked.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.displaySmall,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Your keys are sealed. Unlock with your fingerprint or PIN to continue.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          if (_error case final error?) ...[
+            const SizedBox(height: 16),
+            QuietNotice(error, tone: NoticeTone.danger),
+          ],
+        ],
       ),
-      const QuietNotice(
-        'Use your fingerprint or device screen lock. Unlocking opens a view-only key so Zigner can recognise your change. Your recovery phrase stays locked, and Zigner asks again before signing or showing account data.',
-      ),
-      if (_error != null) ...[const SizedBox(height: 20), QuietNotice(_error!, warning: true)],
-    ],
+    ),
   );
 }
 
@@ -241,9 +261,9 @@ class _PrivacyShieldState extends State<PrivacyShield> with WidgetsBindingObserv
         child: TickerMode(enabled: !_hidden, child: widget.child),
       ),
       if (_hidden)
-        const ColoredBox(
-          color: SignerColors.background,
-          child: Center(child: Icon(Icons.lock_outline, size: 40)),
+        ColoredBox(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          child: const Center(child: Icon(Icons.lock_outline, size: 40)),
         ),
     ],
   );

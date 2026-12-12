@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
 
 /// Live camera preview that reads QR codes on the device with ZXing
 /// (see `QrCameraView.kt`). Calls [onCode] once for each newly read text.
@@ -144,10 +143,10 @@ class _QrCameraState extends State<QrCamera> {
 
   @override
   Widget build(BuildContext context) =>
-      Center(child: AspectRatio(aspectRatio: 1, child: _content()));
+      Center(child: AspectRatio(aspectRatio: 1, child: _content(context)));
 
-  Widget _content() => switch (_access) {
-    _Access.checking => const ColoredBox(color: SignerColors.surface),
+  Widget _content(BuildContext context) => switch (_access) {
+    _Access.checking => ColoredBox(color: Theme.of(context).colorScheme.surface),
     _Access.granted => Stack(
       fit: StackFit.expand,
       children: [
@@ -158,7 +157,10 @@ class _QrCameraState extends State<QrCamera> {
         ),
         if (_issue != null)
           Positioned.fill(
-            child: _Message(_issue!, background: SignerColors.surface.withValues(alpha: 0.85)),
+            child: _Message(
+              _issue!,
+              background: Theme.of(context).colorScheme.surface.withValues(alpha: 0.85),
+            ),
           ),
         if (_hasTorch && _issue == null)
           Positioned(
@@ -201,7 +203,7 @@ class _Message extends StatelessWidget {
     this.onPressed,
     this.secondaryAction,
     this.onSecondaryPressed,
-    this.background = SignerColors.surface,
+    this.background,
   });
 
   final String text;
@@ -209,11 +211,11 @@ class _Message extends StatelessWidget {
   final VoidCallback? onPressed;
   final String? secondaryAction;
   final VoidCallback? onSecondaryPressed;
-  final Color background;
+  final Color? background;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: background,
+    color: background ?? Theme.of(context).colorScheme.surface,
     child: Center(
       child: Padding(
         padding: const EdgeInsets.all(24),

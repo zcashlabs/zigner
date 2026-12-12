@@ -50,6 +50,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ReviewedOutput> dco_decode_list_reviewed_output(dynamic raw);
 
   @protected
+  MemoKind dco_decode_memo_kind(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -107,6 +110,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ReviewedOutput> sse_decode_list_reviewed_output(
     SseDeserializer deserializer,
   );
+
+  @protected
+  MemoKind sse_decode_memo_kind(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -170,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<ReviewedOutput> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_memo_kind(MemoKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
