@@ -8,37 +8,53 @@ plugins {
 // compiled only into the isolated self-test debug variant, and that variant only
 // with them. Release and profile packaging can never contain the hooks.
 val vaultSelfTest = providers.gradleProperty("zignerVaultSelfTest").orNull == "true"
-val selfTestRustFlags = System.getenv().filterKeys {
-    it == "CARGO_ENCODED_RUSTFLAGS" || it == "RUSTFLAGS" ||
-        (it.startsWith("CARGO_TARGET_") && it.endsWith("_RUSTFLAGS"))
-}.values.any { it.contains("zigner_selftest") }
+val selfTestRustFlags =
+    System.getenv()
+        .filterKeys {
+            it == "CARGO_ENCODED_RUSTFLAGS" ||
+                it == "RUSTFLAGS" ||
+                it == "CARGO_BUILD_RUSTFLAGS" ||
+                (it.startsWith("CARGO_TARGET_") && it.endsWith("_RUSTFLAGS"))
+        }
+        .values
+        .any { it.contains("zigner_selftest") }
 val requestedTasks = gradle.startParameter.taskNames.map { it.lowercase() }
 val buildsOtherThanDebug = requestedTasks.any { it.contains("release") || it.contains("profile") }
+
 if (selfTestRustFlags && (!vaultSelfTest || buildsOtherThanDebug)) {
     throw GradleException(
         "Rust self-test cfgs are set, but this is not the self-test debug build. " +
-            "Unset the Rust flags, or build with tool/vault_selftest.sh.")
+            "Unset the Rust flags, or build with tool/vault_selftest.sh."
+    )
 }
+
 if (vaultSelfTest && buildsOtherThanDebug) {
     throw GradleException("zignerVaultSelfTest=true applies only to the debug build.")
 }
+
 if (vaultSelfTest && requestedTasks.isNotEmpty() && !selfTestRustFlags) {
-    throw GradleException("The vault self-test build requires its Rust cfg. Build it with tool/vault_selftest.sh.")
+    throw GradleException(
+        "The vault self-test build requires its Rust cfg. Build it with tool/vault_selftest.sh."
+    )
 }
+
 // Requested task names do not name every variant: `assemble`, `build` or `bundle`
 // schedule release and profile too. With either self-test switch set, refuse any
 // scheduled task of a non-debug variant, in any project (including the Rust build).
 if (selfTestRustFlags || vaultSelfTest) {
     val nonDebugVariantTask = Regex("(?<!Art|Baseline)(Release|Profile)([A-Z]|$)")
     gradle.taskGraph.whenReady {
-        val offending = allTasks.map { it.path }.filter { nonDebugVariantTask.containsMatchIn(it.substringAfterLast(':')) }
+        val offending =
+            allTasks.filter { nonDebugVariantTask.containsMatchIn(it.name) }.take(3).map { it.path }
         if (offending.isNotEmpty()) {
             throw GradleException(
                 "Vault self-test settings apply only to the debug build, but this build " +
-                    "schedules ${offending.take(3).joinToString()}. Build with tool/vault_selftest.sh.")
+                    "schedules ${offending.joinToString()}. Build with tool/vault_selftest.sh."
+            )
         }
     }
 }
+
 // The native interface version Kotlin accepts (rust/src/native_signer.rs).
 val nativeAbi = 2
 val nativeSelfTestFlag = 0x100
@@ -58,17 +74,10 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "org.zcash.airgap.airgapped_zcash_signer"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // Per-operation CryptoObject authentication with device-credential fallback.
+        // Auth-per-use CryptoObject with device-credential fallback requires API 30.
         minSdk = 30
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         buildConfigField("int", "EXPECTED_NATIVE_ABI", "$nativeAbi")

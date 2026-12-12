@@ -53,6 +53,17 @@ sha() {
   echo "$out"
 }
 
+# --- Release build ------------------------------------------------------------
+if [[ $build -eq 1 ]]; then
+  for var in CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS RUSTFLAGS ORG_GRADLE_PROJECT_zignerVaultSelfTest; do
+    [[ -z "${!var:-}" ]] || { echo "unset $var before a release build" >&2; exit 1; }
+  done
+  flutter build apk --release
+fi
+
+apk=build/app/outputs/flutter-apk/app-release.apk
+[[ -f $apk ]] || { echo "missing $apk" >&2; exit 1; }
+
 # --- 1. Self-test guard -----------------------------------------------------
 if [[ $guards -eq 1 ]]; then
   selftest_flags="--cfg"$'\x1f'"zigner_selftest"
@@ -64,7 +75,7 @@ if [[ $guards -eq 1 ]]; then
     while [[ $1 != -- ]]; do env+=("$1"); shift; done
     shift
     local got=0
-    (cd android && env ${env[@]+"${env[@]}"} ./gradlew -q --dry-run -PskipDependencyChecks=true "$@" \
+    (cd android && env ${env[@]+"${env[@]}"} ./gradlew -q --dry-run "$@" \
       >"$work/gradle.log" 2>&1) || got=1
     if [[ $want == 0 && $got -eq 0 ]] || { [[ $want != 0 && $got -eq 1 ]] && grep -qF -- "$want" "$work/gradle.log"; }; then
       ok "guard: $what"
@@ -86,20 +97,52 @@ if [[ $guards -eq 1 ]]; then
     expect "$by_name" "self-test cfg alone refused for $task" "$rust" -- "$task"
   done
   expect "$by_name" "self-test cfg refused for an ordinary debug build" "$rust" -- assembleDebug
+  expect "$by_name" "self-test Cargo build flags refused for ordinary debug" \
+    "CARGO_BUILD_RUSTFLAGS=--cfg zigner_selftest" -- assembleDebug
   expect "$needs_cfg" "self-test property alone refused for debug" -- assembleDebug -PzignerVaultSelfTest=true
   expect 0 "ordinary aggregate build is allowed" -- assemble
 fi
 
-# --- Release build ------------------------------------------------------------
-if [[ $build -eq 1 ]]; then
-  for var in CARGO_ENCODED_RUSTFLAGS RUSTFLAGS ORG_GRADLE_PROJECT_zignerVaultSelfTest; do
-    [[ -z "${!var:-}" ]] || { echo "unset $var before a release build" >&2; exit 1; }
-  done
-  flutter build apk --release --android-skip-build-dependency-validation
-fi
+# Check the manifest and DEX in the APK after Android's merge and optimization.
+apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+[[ -x $apkanalyzer ]] || { echo "Android SDK command-line tools are required" >&2; exit 1; }
+"$apkanalyzer" manifest print "$apk" > "$work/manifest.xml"
+if python3 - "$work/manifest.xml" <<'PY_MANIFEST'
+import sys
+import xml.etree.ElementTree as ET
 
-apk=build/app/outputs/flutter-apk/app-release.apk
-[[ -f $apk ]] || { echo "missing $apk" >&2; exit 1; }
+root = ET.parse(sys.argv[1]).getroot()
+android = "{http://schemas.android.com/apk/res/android}"
+application = root.find("application")
+expected = {
+    "allowBackup": "false",
+    "fullBackupContent": "false",
+    "usesCleartextTraffic": "false",
+}
+for name, value in expected.items():
+    if application.get(android + name) != value:
+        sys.exit(f"release manifest must have {name}={value}")
+if application.get(android + "debuggable", "false") != "false":
+    sys.exit("release must not be debuggable")
+if root.get("package") != "org.zcash.airgap.airgapped_zcash_signer":
+    sys.exit("unexpected release application id")
+offline = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}
+permissions = {
+    node.get(android + "name")
+    for node in root
+    if node.tag.startswith("uses-permission")
+}
+if permissions & offline:
+    sys.exit(f"release declares network permissions: {permissions & offline}")
+PY_MANIFEST
+then ok "release manifest has the production ID, offline permissions and backup restrictions"
+else fail "release manifest validation"; fi
+unzip -p "$apk" 'classes*.dex' > "$work/release.dex"
+if LC_ALL=C grep -aqE 'SelfTestChannel|NativeFaults|org.zcash.zigner/self_test|dropViewFile'     "$work/release.dex"; then
+  fail "release DEX contains isolated test hooks"
+else
+  ok "release DEX excludes isolated test hooks"
+fi
 
 # --- 2. Native library --------------------------------------------------------
 triple_for() {

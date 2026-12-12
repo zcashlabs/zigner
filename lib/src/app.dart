@@ -1,6 +1,6 @@
 import 'package:airgapped_zcash_signer/src/security/vault_gate.dart';
 import 'package:airgapped_zcash_signer/src/theme/signer_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 class SignerApp extends StatelessWidget {
   const SignerApp({super.key});
@@ -10,8 +10,7 @@ class SignerApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Zigner',
-      builder: (context, child) =>
-          PrivacyShield(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => PrivacyShield(child: child ?? const SizedBox.shrink()),
       theme: ThemeData(
         brightness: Brightness.dark,
         colorScheme: ColorScheme.fromSeed(
@@ -59,9 +58,7 @@ class SignerApp extends StatelessWidget {
               fontSize: 16,
               fontWeight: FontWeight.w700,
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           ),
         ),
         outlinedButtonTheme: OutlinedButtonThemeData(
@@ -75,9 +72,7 @@ class SignerApp extends StatelessWidget {
               fontSize: 16,
               fontWeight: FontWeight.w700,
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           ),
         ),
         textTheme: const TextTheme(

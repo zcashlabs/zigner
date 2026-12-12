@@ -2,7 +2,9 @@ package org.zcash.airgap.airgapped_zcash_signer
 
 /** Versioned, bounded AES-GCM ciphertext envelope. Its version is also authenticated as AAD. */
 internal object VaultEnvelope {
-    val aad: ByteArray get() = "org.zcash.zigner/seed-vault/v1".toByteArray(Charsets.US_ASCII)
+    val aad: ByteArray
+        get() = "org.zcash.zigner/seed-vault/v1".toByteArray(Charsets.US_ASCII)
+
     private val header = byteArrayOf(0x5a, 0x47, 0x4e, 0x01)
 
     fun encode(iv: ByteArray, ciphertext: ByteArray): ByteArray {

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../security/seed_vault.dart';
 import '../theme/signer_theme.dart';
@@ -24,11 +24,7 @@ class SignatureScreen extends StatelessWidget {
     ),
     children: [
       const Center(
-        child: Icon(
-          Icons.check_circle_outline_rounded,
-          color: SignerColors.mint,
-          size: 48,
-        ),
+        child: Icon(Icons.check_circle_outline_rounded, color: SignerColors.mint, size: 48),
       ),
       const SizedBox(height: 24),
       Center(child: AnimatedUrQr(parts: signature.urParts)),

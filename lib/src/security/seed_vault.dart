@@ -48,22 +48,14 @@ class BackupQuestion {
 }
 
 class PhraseInspection {
-  const PhraseInspection({
-    required this.count,
-    required this.valid,
-    required this.suggestions,
-  });
+  const PhraseInspection({required this.count, required this.valid, required this.suggestions});
   final int count;
   final bool valid;
   final List<String> suggestions;
 }
 
 class RecoveryDraft {
-  const RecoveryDraft({
-    required this.words,
-    required this.challenge,
-    required this.questions,
-  });
+  const RecoveryDraft({required this.words, required this.challenge, required this.questions});
   final List<String> words;
   final List<int> challenge;
   final List<BackupQuestion> questions;
@@ -98,11 +90,10 @@ class SeedVault {
   static const channel = MethodChannel('org.zcash.zigner/seed_vault');
   // Session UI only; every native encrypt/decrypt still requires a fresh CryptoObject.
   static bool authenticationInProgress = false;
-  static final authenticationCompleted =
-      ValueNotifier<({int sequence, bool succeeded})>((
-        sequence: 0,
-        succeeded: false,
-      ));
+  static final authenticationCompleted = ValueNotifier<({int sequence, bool succeeded})>((
+    sequence: 0,
+    succeeded: false,
+  ));
 
   /// Incremented when Android interrupts an export or signing operation; the
   /// vault gate locks the session on every change.
@@ -120,11 +111,10 @@ class SeedVault {
     _handlerInstalled = true;
     channel.setMethodCallHandler((call) async {
       if (call.method != 'authorizationEnded') return null;
-      final arguments = call.arguments as Map<dynamic, dynamic>;
-      _authorizationEnded(
-        arguments['opId'] as int,
-        arguments['authorized'] == true,
-      );
+      final arguments = call.arguments;
+      if (arguments is Map && arguments['opId'] is int && arguments['authorized'] is bool) {
+        _authorizationEnded(arguments['opId'] as int, arguments['authorized'] as bool);
+      }
       return null;
     });
   }
@@ -132,6 +122,7 @@ class SeedVault {
   @visibleForTesting
   static void resetForTest() {
     _tail = null;
+    _authCallPending = false;
     _handlerInstalled = false;
     _activeToken = null;
     authenticationInProgress = false;
@@ -151,7 +142,10 @@ class SeedVault {
 
   static Future<T> _authenticate<T>(Future<T> Function(int opId) action) async {
     _ensureHandler();
-    final token = ++_sequence;
+    if (_authCallPending) throw _busy();
+    _authCallPending = true;
+    _sequence = (_sequence % 0x7fffffff) + 1;
+    final token = _sequence;
     _activeToken = token;
     authenticationInProgress = true;
     var succeeded = false;
@@ -162,28 +156,35 @@ class SeedVault {
     } on PlatformException catch (e) {
       if (e.code == 'VAULT_INTERRUPTED') {
         sessionInterrupted.value++;
-        throw VaultInterrupted(
-          e.message ?? 'Zigner was locked because you left it.',
-        );
+        throw VaultInterrupted(e.message ?? 'Zigner was locked because you left it.');
       }
       rethrow;
     } finally {
+      _authCallPending = false;
       _authorizationEnded(token, succeeded);
     }
   }
+
+  static bool _authCallPending = false;
+  static const _maxPendingCalls = 4;
+  static int _pendingCalls = 0;
+  static PlatformException _busy() => PlatformException(
+    code: 'BUSY',
+    message: 'Finish or cancel the current vault operation first.',
+  );
 
   // Route disposal and device-status refresh can overlap. Serialize channel calls
   // so an idle-draft cleanup cannot collide with a CryptoObject operation.
   static Future<void>? _tail;
   static Future<T> _serial<T>(Future<T> Function() action) {
+    if (_pendingCalls >= _maxPendingCalls) return Future<T>.error(_busy());
+    _pendingCalls++;
     final previous = _tail;
     final result = previous == null ? action() : previous.then((_) => action());
-    final settled = result.then<void>(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
+    final settled = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     _tail = settled;
     settled.then((_) {
+      _pendingCalls--;
       if (identical(_tail, settled)) _tail = null;
     });
     return result;
@@ -191,12 +192,8 @@ class SeedVault {
 
   static Future<T?> _invoke<T>(String method, [dynamic arguments]) =>
       _serial(() => channel.invokeMethod<T>(method, arguments));
-  static Future<Map<String, dynamic>?> _map(
-    String method, [
-    dynamic arguments,
-  ]) => _serial(
-    () => channel.invokeMapMethod<String, dynamic>(method, arguments),
-  );
+  static Future<Map<String, dynamic>?> _map(String method, [dynamic arguments]) =>
+      _serial(() => channel.invokeMapMethod<String, dynamic>(method, arguments));
 
   Future<VaultStatus> status() async {
     final data = await _map('status');
@@ -219,17 +216,12 @@ class SeedVault {
     return RecoveryDraft(
       words: List<String>.from(data!['words'] as List),
       challenge: List<int>.from(data['challenge'] as List),
-      questions: (data['questions'] as List)
-          .map((q) => BackupQuestion.fromMap(q as Map))
-          .toList(),
+      questions: (data['questions'] as List).map((q) => BackupQuestion.fromMap(q as Map)).toList(),
     );
   }
 
   Future<void> prepareImport(String mnemonic, {String passphrase = ''}) =>
-      _invoke<void>('prepareImport', {
-        'mnemonic': mnemonic,
-        'passphrase': passphrase,
-      });
+      _invoke<void>('prepareImport', {'mnemonic': mnemonic, 'passphrase': passphrase});
   Future<void> confirmBackup(List<String> answers) =>
       _invoke<void>('confirmBackup', {'answers': answers});
 
@@ -254,13 +246,10 @@ class SeedVault {
 
   /// Repair, first step: decrypts the signer (one prompt) to derive the
   /// viewing keys again. Finish with [sealViewKeys].
-  Future<void> prepareViewKeys() => _authenticate(
-    (opId) => _invoke<Object?>('prepareViewKeys', {'opId': opId}),
-  );
-  Future<void> erase(String confirmation) => _authenticate(
-    (opId) =>
-        _invoke<void>('erase', {'confirmation': confirmation, 'opId': opId}),
-  );
+  Future<void> prepareViewKeys() =>
+      _authenticate((opId) => _invoke<Object?>('prepareViewKeys', {'opId': opId}));
+  Future<void> erase(String confirmation) =>
+      _authenticate((opId) => _invoke<void>('erase', {'confirmation': confirmation, 'opId': opId}));
   Future<void> openSecuritySettings() => _invoke<void>('openSecuritySettings');
   Future<void> restartBackupCheck() => _invoke<void>('restartBackupCheck');
   Future<void> skipBackupCheckForDebug() {
@@ -270,25 +259,14 @@ class SeedVault {
     return _invoke<void>('skipBackupCheckForDebug');
   }
 
-  Future<({bool correct, bool complete})> checkBackupWord(
-    int question,
-    String word,
-  ) async {
-    final data = await _map('checkBackupWord', {
-      'question': question,
-      'word': word,
-    });
-    return (
-      correct: data?['correct'] == true,
-      complete: data?['complete'] == true,
-    );
+  Future<({bool correct, bool complete})> checkBackupWord(int question, String word) async {
+    final data = await _map('checkBackupWord', {'question': question, 'word': word});
+    return (correct: data?['correct'] == true, complete: data?['complete'] == true);
   }
 
   Future<List<BackupQuestion>> practiceBackup() => _authenticate((opId) async {
     final data = await _map('practiceBackup', {'opId': opId});
-    return (data!['questions'] as List)
-        .map((q) => BackupQuestion.fromMap(q as Map))
-        .toList();
+    return (data!['questions'] as List).map((q) => BackupQuestion.fromMap(q as Map)).toList();
   });
   Future<PhraseInspection> inspectPhrase(String mnemonic) async {
     final data = await _map('inspectPhrase', {'mnemonic': mnemonic});
@@ -312,23 +290,20 @@ class SeedVault {
   /// digest, and Rust refuses to sign bytes with a different digest.
   /// [reviewDigest] commits to the labels shown; Rust refuses to sign unless
   /// the seed's own keys give the same labels.
-  Future<SignedBatchResult> signBatch(
-    Uint8List cbor,
-    String requestDigest,
-    String reviewDigest,
-  ) => _authenticate((opId) async {
-    final data = await _map('signBatch', {
-      'cbor': cbor,
-      'requestDigest': requestDigest,
-      'reviewDigest': reviewDigest,
-      'opId': opId,
-    });
-    return SignedBatchResult(
-      requestIdHex: data!['requestIdHex'] as String,
-      signatureCount: data['signatureCount'] as int,
-      urParts: List<String>.from(data['urParts'] as List),
-    );
-  });
+  Future<SignedBatchResult> signBatch(Uint8List cbor, String requestDigest, String reviewDigest) =>
+      _authenticate((opId) async {
+        final data = await _map('signBatch', {
+          'cbor': cbor,
+          'requestDigest': requestDigest,
+          'reviewDigest': reviewDigest,
+          'opId': opId,
+        });
+        return SignedBatchResult(
+          requestIdHex: data!['requestIdHex'] as String,
+          signatureCount: data['signatureCount'] as int,
+          urParts: List<String>.from(data['urParts'] as List),
+        );
+      });
 }
 
 /// The message Android sends when the labels shown at review were not this
@@ -338,14 +313,11 @@ const reviewLabelsRefused =
     'Change detection has been turned off until you turn it on again from a review.';
 
 /// Android's reply when a change-detection seal finds no pending keys.
-const sealExpired =
-    'This step expired. You can turn on change detection later from a review.';
+const sealExpired = 'This step expired. You can turn on change detection later from a review.';
 
 String vaultErrorMessage(Object error) => switch (error) {
   VaultInterrupted(:final message) => message,
-  PlatformException(:final message) =>
-    message ?? 'Android seed protection is unavailable.',
-  MissingPluginException() =>
-    'Seed protection requires the Android app on a supported device.',
+  PlatformException(:final message) => message ?? 'Android seed protection is unavailable.',
+  MissingPluginException() => 'Seed protection requires the Android app on a supported device.',
   _ => 'Could not complete the operation. Your stored signer has not been replaced.',
 };

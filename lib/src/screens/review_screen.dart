@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart';
 import '../security/seed_vault.dart';
@@ -33,17 +33,18 @@ class ReviewScreen extends StatefulWidget {
 
 class _ReviewScreenState extends State<ReviewScreen> {
   bool _confirmed = false;
+
+  @override
+  void didUpdateWidget(covariant ReviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.review.reviewDigest != widget.review.reviewDigest) {
+      _confirmed = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final review = widget.review;
-    final labels = outputLabels(review.outputs, review.transactionCount);
-    final indexed = [
-      for (final (i, o) in review.outputs.indexed) (labels[i], o),
-    ];
-    List<(String, ReviewedOutput)> ofKind(OutputKind kind) => [
-      for (final e in indexed)
-        if (e.$2.kind == kind) e,
-    ];
     return SignerPage(
       onBack: () => Navigator.pop(context),
       title: 'Take a moment.\nCheck the request.',
@@ -53,8 +54,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
             ? () => Navigator.push<void>(
                 context,
                 MaterialPageRoute(
-                  builder: (_) =>
-                      ConfirmSignScreen(review: review, cbor: widget.cbor),
+                  builder: (_) => ConfirmSignScreen(review: review, cbor: widget.cbor),
                 ),
               )
             : null,
@@ -62,75 +62,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
         label: const Text('Continue to signing'),
       ),
       children: [
-        SignerCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                summaryHeading(review),
-                style: const TextStyle(fontSize: 11, letterSpacing: 1.3),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                formatZec(headlineZat(review)),
-                style: Theme.of(context).textTheme.displaySmall
-                    ?.copyWith(color: SignerColors.mint),
-              ),
-              const SizedBox(height: 14),
-              _amountLine(feeLabel(review.transactionCount), review.feeZat),
-              if (review.labelled) ...[
-                const SizedBox(height: 6),
-                _amountLine('Change back to you', review.changeTotalZat),
-                if (review.ownAddressTotalZat > BigInt.zero) ...[
-                  const SizedBox(height: 6),
-                  _amountLine(
-                    'To your own addresses',
-                    review.ownAddressTotalZat,
-                  ),
-                ],
-              ],
-              const SizedBox(height: 6),
-              Text(
-                '${review.transactionCount} transaction${review.transactionCount == 1 ? '' : 's'} · Testnet',
-                style: const TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                summaryBody(review),
-                style: const TextStyle(fontSize: 13, height: 1.55),
-              ),
-            ],
-          ),
-        ),
+        _summary(context, review),
         const SizedBox(height: 20),
-        if (review.labelled) ...[
-          ..._section('Sent to others', null, ofKind(OutputKind.sentToOthers)),
-          ..._section(
-            'To your own addresses',
-            'These addresses belong to this signer’s account.',
-            ofKind(OutputKind.ownAddress),
-          ),
-          ..._section(
-            'Change',
-            'Returns to this account’s change key.',
-            ofKind(OutputKind.change),
-          ),
-        ] else ...[
-          _unlabelledNotice(),
-          const SizedBox(height: 16),
-          for (final (label, output) in indexed) ...[
-            SignerCard(child: _output(label, output)),
-            const SizedBox(height: 12),
-          ],
-        ],
+        ..._outputs(review),
         if (review.hiddenZeroValueOutputs > 0) ...[
           QuietNotice(hiddenOutputsNotice(review.hiddenZeroValueOutputs)),
           const SizedBox(height: 12),
         ],
-        if (review.labelled) ...[
-          const QuietNotice(otherWalletNote),
-          const SizedBox(height: 12),
-        ],
+        if (review.labelled) ...[const QuietNotice(otherWalletNote), const SizedBox(height: 12)],
         SignerCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -156,13 +95,68 @@ class _ReviewScreenState extends State<ReviewScreen> {
           controlAffinity: ListTileControlAffinity.leading,
           value: _confirmed,
           onChanged: (v) => setState(() => _confirmed = v ?? false),
-          title: Text(
-            confirmationLabel(review),
-            style: const TextStyle(fontSize: 14),
-          ),
+          title: Text(confirmationLabel(review), style: const TextStyle(fontSize: 14)),
         ),
       ],
     );
+  }
+
+  Widget _summary(BuildContext context, BatchReview review) => SignerCard(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(summaryHeading(review), style: const TextStyle(fontSize: 11, letterSpacing: 1.3)),
+        const SizedBox(height: 10),
+        Text(
+          formatZec(headlineZat(review)),
+          style: Theme.of(context).textTheme.displaySmall?.copyWith(color: SignerColors.mint),
+        ),
+        const SizedBox(height: 14),
+        _amountLine(feeLabel(review.transactionCount), review.feeZat),
+        if (review.labelled) ...[
+          const SizedBox(height: 6),
+          _amountLine('Change back to you', review.changeTotalZat),
+          if (review.ownAddressTotalZat > BigInt.zero) ...[
+            const SizedBox(height: 6),
+            _amountLine('To your own addresses', review.ownAddressTotalZat),
+          ],
+        ],
+        const SizedBox(height: 6),
+        Text(
+          '${review.transactionCount} transaction${review.transactionCount == 1 ? '' : 's'} · Testnet',
+          style: const TextStyle(fontSize: 13),
+        ),
+        const SizedBox(height: 16),
+        Text(summaryBody(review), style: const TextStyle(fontSize: 13, height: 1.55)),
+      ],
+    ),
+  );
+
+  List<Widget> _outputs(BatchReview review) {
+    final labels = outputLabels(review.outputs, review.transactionCount);
+    if (!review.labelled) {
+      return [
+        _unlabelledNotice(),
+        const SizedBox(height: 16),
+        for (final (index, output) in review.outputs.indexed) ...[
+          SignerCard(child: _output(labels[index], output)),
+          const SizedBox(height: 12),
+        ],
+      ];
+    }
+    final sections = <OutputKind, List<(String, ReviewedOutput)>>{};
+    for (final (index, output) in review.outputs.indexed) {
+      (sections[output.kind] ??= []).add((labels[index], output));
+    }
+    return [
+      ..._section('Sent to others', null, sections[OutputKind.sentToOthers]),
+      ..._section(
+        'To your own addresses',
+        'These addresses belong to this signer’s account.',
+        sections[OutputKind.ownAddress],
+      ),
+      ..._section('Change', 'Returns to this account’s change key.', sections[OutputKind.change]),
+    ];
   }
 
   Widget _unlabelledNotice() {
@@ -196,11 +190,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
-  List<Widget> _section(
-    String title,
-    String? caption,
-    List<(String, ReviewedOutput)> outputs,
-  ) => outputs.isEmpty
+  List<Widget> _section(String title, String? caption, List<(String, ReviewedOutput)>? outputs) =>
+      outputs == null || outputs.isEmpty
       ? const []
       : [
           Text(title, style: Theme.of(context).textTheme.titleMedium),
@@ -219,18 +210,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
   Widget _output(String label, ReviewedOutput output) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        label,
-        style: const TextStyle(fontSize: 12, color: SignerColors.textMuted),
-      ),
+      Text(label, style: const TextStyle(fontSize: 12, color: SignerColors.textMuted)),
       const SizedBox(height: 8),
       Text(
         formatZec(output.valueZat),
-        style: const TextStyle(
-          color: SignerColors.text,
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-        ),
+        style: const TextStyle(color: SignerColors.text, fontSize: 16, fontWeight: FontWeight.w600),
       ),
       const SizedBox(height: 6),
       SelectableText(
@@ -248,10 +232,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
   Widget _detail(String label, String value, {bool mono = false}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        label,
-        style: const TextStyle(fontSize: 12, color: SignerColors.textMuted),
-      ),
+      Text(label, style: const TextStyle(fontSize: 12, color: SignerColors.textMuted)),
       const SizedBox(height: 8),
       SelectableText(
         value,
@@ -271,18 +252,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
 @visibleForTesting
 List<String> outputLabels(List<ReviewedOutput> outputs, int transactionCount) {
   final counts = <int, int>{};
-  return [
-    for (final output in outputs)
-      () {
-        final number = counts[output.transaction] =
-            (counts[output.transaction] ?? 0) + 1;
-        final pool = output.ironwood ? 'Ironwood' : 'Orchard';
-        final label = 'Output $number · $pool';
-        return transactionCount > 1
-            ? 'Transaction ${output.transaction} · $label'
-            : label;
-      }(),
-  ];
+  final labels = <String>[];
+  for (final output in outputs) {
+    final number = counts.update(output.transaction, (n) => n + 1, ifAbsent: () => 1);
+    final pool = output.ironwood ? 'Ironwood' : 'Orchard';
+    final label = 'Output $number · $pool';
+    labels.add(transactionCount > 1 ? 'Transaction ${output.transaction} · $label' : label);
+  }
+  return labels;
 }
 
 /// The fee line's label; in a batch the fee covers every transaction.
@@ -339,19 +316,12 @@ Widget _amountLine(String label, BigInt zats) => Row(
   children: [
     Flexible(child: Text(label, style: const TextStyle(fontSize: 13))),
     const SizedBox(width: 12),
-    Text(
-      formatZec(zats),
-      style: const TextStyle(fontSize: 13, color: SignerColors.text),
-    ),
+    Text(formatZec(zats), style: const TextStyle(fontSize: 13, color: SignerColors.text)),
   ],
 );
 
 class ConfirmSignScreen extends StatefulWidget {
-  const ConfirmSignScreen({
-    super.key,
-    required this.review,
-    required this.cbor,
-  });
+  const ConfirmSignScreen({super.key, required this.review, required this.cbor});
   final BatchReview review;
   final Uint8List cbor;
   @override
@@ -373,12 +343,10 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
         widget.review.requestDigest,
         widget.review.reviewDigest,
       );
-      if (!mounted) return;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       Navigator.pushReplacement<void, void>(
         context,
-        MaterialPageRoute(
-          builder: (_) => SignatureScreen(signature: signature),
-        ),
+        MaterialPageRoute(builder: (_) => SignatureScreen(signature: signature)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -388,9 +356,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
         final navigator = Navigator.of(context)..popUntil((r) => r.isFirst);
         unawaited(
           navigator.push<void>(
-            MaterialPageRoute(
-              builder: (_) => RequestRejectedScreen(reason: message),
-            ),
+            MaterialPageRoute(builder: (_) => RequestRejectedScreen(reason: message)),
           ),
         );
         return;
@@ -427,11 +393,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
       children: [
         const Padding(
           padding: EdgeInsets.all(24),
-          child: Icon(
-            Icons.fingerprint_rounded,
-            color: SignerColors.mint,
-            size: 72,
-          ),
+          child: Icon(Icons.fingerprint_rounded, color: SignerColors.mint, size: 72),
         ),
         SignerCard(
           child: Column(
@@ -447,18 +409,11 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 12),
-              _amountLine(
-                feeLabel(widget.review.transactionCount),
-                widget.review.feeZat,
-              ),
+              _amountLine(feeLabel(widget.review.transactionCount), widget.review.feeZat),
               const SizedBox(height: 14),
               Text(
                 'Request ${widget.review.requestIdHex}',
-                style: const TextStyle(
-                  fontFamily: 'JetBrainsMono',
-                  fontSize: 12,
-                  height: 1.6,
-                ),
+                style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, height: 1.6),
               ),
             ],
           ),
@@ -467,10 +422,7 @@ class _ConfirmSignScreenState extends State<ConfirmSignScreen> {
         const QuietNotice(
           'Signing authorizes this request. Vizor still needs to receive the signatures and broadcast the transaction.',
         ),
-        if (_error != null) ...[
-          const SizedBox(height: 16),
-          QuietNotice(_error!, warning: true),
-        ],
+        if (_error != null) ...[const SizedBox(height: 16), QuietNotice(_error!, warning: true)],
       ],
     ),
   );

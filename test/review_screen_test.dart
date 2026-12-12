@@ -1,7 +1,7 @@
 import 'package:airgapped_zcash_signer/src/rust/api/vizor.dart';
 import 'package:airgapped_zcash_signer/src/screens/review_screen.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -18,9 +18,8 @@ void main() {
     kind: kind,
   );
 
-  BigInt total(List<ReviewedOutput> outputs, OutputKind kind) => outputs
-      .where((o) => o.kind == kind)
-      .fold(BigInt.zero, (sum, o) => sum + o.valueZat);
+  BigInt total(List<ReviewedOutput> outputs, OutputKind kind) =>
+      outputs.where((o) => o.kind == kind).fold(BigInt.zero, (sum, o) => sum + o.valueZat);
 
   BatchReview review({
     int transactionCount = 1,
@@ -39,10 +38,7 @@ void main() {
     transactionCount: transactionCount,
     orchardSpendCount: 0,
     ironwoodSpendCount: transactionCount,
-    visibleOutputTotalZat: outputs.fold(
-      BigInt.zero,
-      (sum, output) => sum + output.valueZat,
-    ),
+    visibleOutputTotalZat: outputs.fold(BigInt.zero, (sum, output) => sum + output.valueZat),
     feeZat: BigInt.from(10000 * transactionCount),
     outputs: outputs,
     hiddenZeroValueOutputs: hidden,
@@ -50,11 +46,7 @@ void main() {
     warnings: const [],
   );
 
-  Future<void> show(
-    WidgetTester tester,
-    BatchReview review, {
-    bool stored = false,
-  }) async {
+  Future<void> show(WidgetTester tester, BatchReview review, {bool stored = false}) async {
     tester.view.physicalSize = const Size(1080, 4000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -70,17 +62,10 @@ void main() {
     );
   }
 
-  testWidgets('shows the fee, each output and no fee placeholder', (
-    tester,
-  ) async {
+  testWidgets('shows the fee, each output and no fee placeholder', (tester) async {
     await show(
       tester,
-      review(
-        outputs: [
-          output(1, 250000, 'utest1payee'),
-          output(1, 740000, 'utest1change'),
-        ],
-      ),
+      review(outputs: [output(1, 250000, 'utest1payee'), output(1, 740000, 'utest1change')]),
     );
     expect(find.text('0.0099 ZEC'), findsOneWidget);
     expect(find.text('Network fee'), findsOneWidget);
@@ -95,16 +80,12 @@ void main() {
     expect(find.text(detectionOffNotice), findsOneWidget);
     expect(find.text('Turn it on'), findsOneWidget);
     expect(
-      find.text(
-        'I checked each output and understand that change is not labelled.',
-      ),
+      find.text('I checked each output and understand that change is not labelled.'),
       findsOneWidget,
     );
   });
 
-  testWidgets('labelled: the amount sent leads, change is set apart', (
-    tester,
-  ) async {
+  testWidgets('labelled: the amount sent leads, change is set apart', (tester) async {
     await show(
       tester,
       review(
@@ -125,10 +106,7 @@ void main() {
     expect(find.text('Returns to this account’s change key.'), findsOneWidget);
     expect(find.text(otherWalletNote), findsOneWidget);
     expect(find.text(detectionOffNotice), findsNothing);
-    expect(
-      find.text('I checked the amount sent, each recipient and the fee.'),
-      findsOneWidget,
-    );
+    expect(find.text('I checked the amount sent, each recipient and the fee.'), findsOneWidget);
   });
 
   testWidgets('labelled: nothing leaves the account', (tester) async {
@@ -145,15 +123,10 @@ void main() {
     expect(find.text('NOTHING LEAVES YOUR ACCOUNT'), findsOneWidget);
     expect(find.text('0 ZEC'), findsOneWidget);
     expect(find.text('To your own addresses'), findsNWidgets(2));
-    expect(
-      find.text('These addresses belong to this signer’s account.'),
-      findsOneWidget,
-    );
+    expect(find.text('These addresses belong to this signer’s account.'), findsOneWidget);
     expect(find.text('Sent to others'), findsNothing);
     expect(
-      find.text(
-        'This request only moves funds between your own addresses and pays the fee.',
-      ),
+      find.text('This request only moves funds between your own addresses and pays the fee.'),
       findsOneWidget,
     );
   });
@@ -173,17 +146,13 @@ void main() {
     expect(find.text('0.0001 ZEC'), findsNWidgets(2));
   });
 
-  testWidgets('unlabelled with stored keys asks to lock and unlock', (
-    tester,
-  ) async {
+  testWidgets('unlabelled with stored keys asks to lock and unlock', (tester) async {
     await show(tester, review(outputs: [output(1, 1, 'a')]), stored: true);
     expect(find.text(sessionWipedNotice), findsOneWidget);
     expect(find.text('Turn it on'), findsNothing);
   });
 
-  testWidgets('labelled batch keeps transaction prefixes in each section', (
-    tester,
-  ) async {
+  testWidgets('labelled batch keeps transaction prefixes in each section', (tester) async {
     await show(
       tester,
       review(
@@ -198,30 +167,18 @@ void main() {
     );
     expect(find.text('Transaction 1 · Output 1 · Ironwood'), findsOneWidget);
     expect(find.text('Transaction 2 · Output 1 · Ironwood'), findsOneWidget);
-    expect(
-      find.text('1 zero-value output is hidden. It moves no funds.'),
-      findsOneWidget,
-    );
+    expect(find.text('1 zero-value output is hidden. It moves no funds.'), findsOneWidget);
   });
 
-  testWidgets('a batch names the transaction and counts hidden outputs', (
-    tester,
-  ) async {
+  testWidgets('a batch names the transaction and counts hidden outputs', (tester) async {
     await show(
       tester,
-      review(
-        transactionCount: 2,
-        outputs: [output(1, 1000, 'a'), output(2, 2000, 'b')],
-        hidden: 3,
-      ),
+      review(transactionCount: 2, outputs: [output(1, 1000, 'a'), output(2, 2000, 'b')], hidden: 3),
     );
     expect(find.text('Transaction 1 · Output 1 · Ironwood'), findsOneWidget);
     expect(find.text('Transaction 2 · Output 1 · Ironwood'), findsOneWidget);
     expect(find.text('Network fee (all transactions)'), findsOneWidget);
-    expect(
-      find.text('3 zero-value outputs are hidden. They move no funds.'),
-      findsOneWidget,
-    );
+    expect(find.text('3 zero-value outputs are hidden. They move no funds.'), findsOneWidget);
     expect(find.text('0.0002 ZEC'), findsOneWidget);
   });
 
@@ -240,9 +197,6 @@ void main() {
       'Transaction 2 · Output 1 · Ironwood',
     ]);
     expect(feeLabel(1), 'Network fee');
-    expect(
-      hiddenOutputsNotice(1),
-      '1 zero-value output is hidden. It moves no funds.',
-    );
+    expect(hiddenOutputsNotice(1), '1 zero-value output is hidden. It moves no funds.');
   });
 }

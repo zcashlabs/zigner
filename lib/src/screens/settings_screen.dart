@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../security/seed_vault.dart';
@@ -9,11 +9,7 @@ import '../widgets/backup_quiz.dart';
 import 'account_export_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({
-    super.key,
-    required this.onLock,
-    required this.onErased,
-  });
+  const SettingsScreen({super.key, required this.onLock, required this.onErased});
   final VoidCallback onLock, onErased;
   @override
   Widget build(BuildContext context) => SignerPage(
@@ -48,24 +44,14 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
       const Divider(height: 32),
-      _row(
-        context,
-        Icons.lock_outline_rounded,
-        'Lock now',
-        'Close this signer session',
-        onLock,
-      ),
+      _row(context, Icons.lock_outline_rounded, 'Lock now', 'Close this signer session', onLock),
       const SizedBox(height: 24),
       OutlinedButton.icon(
         onPressed: () => Navigator.push<void>(
           context,
-          MaterialPageRoute(
-            builder: (_) => EraseSignerScreen(onErased: onErased),
-          ),
+          MaterialPageRoute(builder: (_) => EraseSignerScreen(onErased: onErased)),
         ),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: SignerColors.destructive,
-        ),
+        style: OutlinedButton.styleFrom(foregroundColor: SignerColors.destructive),
         icon: const Icon(Icons.delete_outline_rounded),
         label: const Text('Erase signer'),
       ),
@@ -80,10 +66,7 @@ class SettingsScreen extends StatelessWidget {
   ) => ListTile(
     contentPadding: const EdgeInsets.symmetric(vertical: 8),
     leading: Icon(icon, color: SignerColors.mint),
-    title: Text(
-      title,
-      style: const TextStyle(fontSize: 15, color: SignerColors.text),
-    ),
+    title: Text(title, style: const TextStyle(fontSize: 15, color: SignerColors.text)),
     subtitle: Text(detail, style: const TextStyle(fontSize: 12)),
     trailing: const Icon(Icons.chevron_right_rounded, size: 20),
     onTap: action,
@@ -109,6 +92,7 @@ class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
   String? _error;
 
   Future<void> _start() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -117,6 +101,10 @@ class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
     try {
       if (!_prepared) {
         await vault.prepareViewKeys();
+        if (!mounted) {
+          await vault.discardDraft();
+          return;
+        }
         _prepared = true;
       }
       await vault.sealViewKeys();
@@ -135,6 +123,14 @@ class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
   }
 
   @override
+  void dispose() {
+    if (_prepared && !_done) {
+      unawaited(const SeedVault().discardDraft().catchError((Object _) {}));
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: SignerPage(
@@ -144,10 +140,7 @@ class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
           ? 'Zigner now labels change and your own addresses when you review a request.'
           : 'Zigner will unlock your signer once to make a view-only key, then once more to lock that key away. Nothing is signed.',
       footer: _done
-          ? FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Done'),
-            )
+          ? FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Done'))
           : FilledButton.icon(
               onPressed: _busy ? null : _start,
               icon: const Icon(Icons.fingerprint_rounded),
@@ -161,14 +154,8 @@ class _ChangeDetectionScreenState extends State<ChangeDetectionScreen> {
             detail: 'The key can recognise payments to this account. It cannot spend, and it never leaves Zigner.',
           ),
         ),
-        if (_done) ...[
-          const SizedBox(height: 16),
-          const QuietNotice('Change detection is on.'),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: 16),
-          QuietNotice(_error!, warning: true),
-        ],
+        if (_done) ...[const SizedBox(height: 16), const QuietNotice('Change detection is on.')],
+        if (_error != null) ...[const SizedBox(height: 16), QuietNotice(_error!, warning: true)],
       ],
     ),
   );
@@ -180,8 +167,7 @@ class PracticeBackupScreen extends StatefulWidget {
   State<PracticeBackupScreen> createState() => _PracticeBackupScreenState();
 }
 
-class _PracticeBackupScreenState extends State<PracticeBackupScreen>
-    with WidgetsBindingObserver {
+class _PracticeBackupScreenState extends State<PracticeBackupScreen> with WidgetsBindingObserver {
   List<BackupQuestion>? _questions;
   bool _busy = false, _complete = false;
   String? _error;
@@ -193,8 +179,7 @@ class _PracticeBackupScreenState extends State<PracticeBackupScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused &&
-        !SeedVault.authenticationInProgress) {
+    if (state == AppLifecycleState.paused && !SeedVault.authenticationInProgress) {
       unawaited(const SeedVault().discardDraft().catchError((Object _) {}));
       if (mounted) setState(() => _questions = null);
     }
@@ -225,49 +210,32 @@ class _PracticeBackupScreenState extends State<PracticeBackupScreen>
   @override
   Widget build(BuildContext context) => SignerPage(
     onBack: () => Navigator.pop(context),
-    title: _complete
-        ? 'Your backup\nlooks right.'
-        : 'Check your\npaper backup.',
+    title: _complete ? 'Your backup\nlooks right.' : 'Check your\npaper backup.',
     description: _complete
         ? 'All three words match. Keep your paper somewhere safe.'
         : 'Grab your paper. Zigner will ask for three words without showing the full phrase.',
     footer: _complete
-        ? FilledButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Done'),
-          )
+        ? FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))
         : _questions == null
         ? FilledButton.icon(
             onPressed: _busy ? null : _start,
             icon: const Icon(Icons.fingerprint_rounded),
-            label: Text(
-              _busy ? 'Waiting for Android…' : 'Unlock to check backup',
-            ),
+            label: Text(_busy ? 'Waiting for Android…' : 'Unlock to check backup'),
           )
         : null,
     children: [
       if (_complete)
         const Padding(
           padding: EdgeInsets.all(40),
-          child: Icon(
-            Icons.check_circle_outline_rounded,
-            color: SignerColors.mint,
-            size: 72,
-          ),
+          child: Icon(Icons.check_circle_outline_rounded, color: SignerColors.mint, size: 72),
         )
       else if (_questions != null)
-        BackupQuiz(
-          questions: _questions!,
-          onComplete: () => setState(() => _complete = true),
-        )
+        BackupQuiz(questions: _questions!, onComplete: () => setState(() => _complete = true))
       else
         const QuietNotice(
           'Android authentication is required to start this check. Your signer stays on this phone.',
         ),
-      if (_error != null) ...[
-        const SizedBox(height: 16),
-        QuietNotice(_error!, warning: true),
-      ],
+      if (_error != null) ...[const SizedBox(height: 16), QuietNotice(_error!, warning: true)],
     ],
   );
 }
@@ -315,12 +283,8 @@ class _EraseSignerScreenState extends State<EraseSignerScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         FilledButton.icon(
-          onPressed: _backup && _confirmation.text == 'erase' && !_busy
-              ? _erase
-              : null,
-          style: FilledButton.styleFrom(
-            backgroundColor: SignerColors.destructive,
-          ),
+          onPressed: _backup && _confirmation.text == 'erase' && !_busy ? _erase : null,
+          style: FilledButton.styleFrom(backgroundColor: SignerColors.destructive),
           icon: const Icon(Icons.delete_outline_rounded),
           label: Text(_busy ? 'Waiting for Android…' : 'Erase signer'),
         ),
@@ -356,10 +320,7 @@ class _EraseSignerScreenState extends State<EraseSignerScreen> {
         onChanged: (_) => setState(() {}),
         decoration: const InputDecoration(labelText: 'Type erase to confirm'),
       ),
-      if (_error != null) ...[
-        const SizedBox(height: 16),
-        QuietNotice(_error!, warning: true),
-      ],
+      if (_error != null) ...[const SizedBox(height: 16), QuietNotice(_error!, warning: true)],
     ],
   );
 }

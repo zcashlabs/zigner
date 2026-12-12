@@ -6,9 +6,14 @@ import org.junit.Test
 class OperationGateTest {
     private class RecordingReply : Reply {
         val replies = mutableListOf<String>()
-        override fun success(value: Any?) = record("success:${if (value is ExportSignReply) "export:${value.value}" else value}")
+
+        override fun success(value: Any?) =
+            record("success:${if (value is ExportSignReply) "export:${value.value}" else value}")
+
         override fun error(code: String, message: String) = record("error:$code")
+
         override fun notImplemented() = record("notImplemented")
+
         private fun record(reply: String) {
             // A second reply would crash the Flutter embedding.
             check(replies.isEmpty()) { "second reply: $reply after $replies" }
@@ -22,17 +27,26 @@ class OperationGateTest {
         val signals = mutableListOf<Pair<Int, Boolean>>()
         val dispatched = mutableListOf<Pair<Operation, Any>>()
         val events = mutableListOf<String>()
-        val gate = OperationGate(
-            clock = { now },
-            schedule = { delay, task -> tasks += (now + delay) to task },
-            authorizationEndedSignal = { id, authorized -> signals += id to authorized; events += "ended:$authorized" },
-            dispatch = { op, authorized -> dispatched += op to authorized; events += "dispatch" },
-        )
+        val gate =
+            OperationGate(
+                clock = { now },
+                schedule = { delay, task -> tasks += (now + delay) to task },
+                authorizationEndedSignal = { id, authorized ->
+                    signals += id to authorized
+                    events += "ended:$authorized"
+                },
+                dispatch = { op, authorized ->
+                    dispatched += op to authorized
+                    events += "dispatch"
+                },
+            )
         val activity = Any()
         var prompts = 0
         var cancelled = 0
 
-        init { gate.foreground(activity) }
+        init {
+            gate.foreground(activity)
+        }
 
         fun reserve(method: String = "signBatch", opId: Int = 7): Pair<Operation, RecordingReply> {
             val reply = RecordingReply()
@@ -51,13 +65,19 @@ class OperationGateTest {
             due.forEach { it.second.run() }
         }
 
-        /** Runs every scheduled task, even early (a looper that was delayed or ran out of order is not assumed). */
+        /**
+         * Runs every scheduled task, even early (a looper that was delayed or ran out of order is
+         * not assumed).
+         */
         fun runAll() {
-            val all = tasks.toList(); tasks.clear(); all.forEach { it.second.run() }
+            val all = tasks.toList()
+            tasks.clear()
+            all.forEach { it.second.run() }
         }
     }
 
-    @Test fun foregroundSuccessEndsAuthorizationBeforeDispatchAndRepliesOnce() {
+    @Test
+    fun foregroundSuccessEndsAuthorizationBeforeDispatchAndRepliesOnce() {
         val h = Harness()
         val (op, reply) = h.reserve()
         assertTrue(h.prompt(op))
@@ -71,13 +91,15 @@ class OperationGateTest {
         assertNull(h.gate.current)
     }
 
-    @Test fun busyWhileAnOperationIsReserved() {
+    @Test
+    fun busyWhileAnOperationIsReserved() {
         val h = Harness()
         h.reserve()
         assertNull(h.gate.reserve("status", null, RecordingReply()))
     }
 
-    @Test fun expiryDuringThePromptCancelsOnlyThatPromptAndNeverDecrypts() {
+    @Test
+    fun expiryDuringThePromptCancelsOnlyThatPromptAndNeverDecrypts() {
         val h = Harness()
         val (op, reply) = h.reserve()
         assertTrue(h.prompt(op))
@@ -93,7 +115,8 @@ class OperationGateTest {
         assertEquals(1, h.signals.size)
     }
 
-    @Test fun expiryWhileParkedDiscardsTheAuthorization() {
+    @Test
+    fun expiryWhileParkedDiscardsTheAuthorization() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -109,19 +132,22 @@ class OperationGateTest {
         assertEquals(listOf(7 to false), h.signals)
     }
 
-    @Test fun expiryDuringNativeWorkDiscardsTheResult() {
+    @Test
+    fun expiryDuringNativeWorkDiscardsTheResult() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
         h.gate.authenticationSucceeded(op, "cipher", deviceCredential = false)
         h.now += OperationGate.OPERATION_BUDGET_MILLIS + 1
         h.runDue()
+        assertNull(h.gate.reserve("status", null, RecordingReply()))
         h.gate.complete(op, Outcome.Success(listOf("UR:PART")))
         assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
         assertEquals(listOf(7 to true), h.signals)
     }
 
-    @Test fun pastTheDeadlineAWorkerIsNotAdmittedEvenIfTheExpiryTaskHasNotRun() {
+    @Test
+    fun pastTheDeadlineAWorkerIsNotAdmittedEvenIfTheExpiryTaskHasNotRun() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -129,7 +155,16 @@ class OperationGateTest {
         h.now += OperationGate.OPERATION_BUDGET_MILLIS + 1
         var decrypts = 0
         var natives = 0
-        val worker = SeedWorker({ _, c -> decrypts++; c }, CountingNative { natives++ }, { h.now }, { "failed" })
+        val worker =
+            SeedWorker(
+                { _, c ->
+                    decrypts++
+                    c
+                },
+                CountingNative { natives++ },
+                { h.now },
+                { "failed" },
+            )
         val outcome = worker.run(op, "cipher", ByteArray(4), SeedJob.Export)
         assertSame(Outcome.Interrupted, outcome)
         assertEquals(0, decrypts)
@@ -139,7 +174,8 @@ class OperationGateTest {
         assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
     }
 
-    @Test fun lateCredentialSuccessAfterExpiryDoesNotDecrypt() {
+    @Test
+    fun lateCredentialSuccessAfterExpiryDoesNotDecrypt() {
         val h = Harness()
         val (op, _) = h.reserve()
         h.prompt(op)
@@ -149,7 +185,8 @@ class OperationGateTest {
         assertNull(op.parked)
     }
 
-    @Test fun anOldPromptsCancellationErrorCannotTouchANewPrompt() {
+    @Test
+    fun anOldPromptsCancellationErrorCannotTouchANewPrompt() {
         val h = Harness()
         val (old, oldReply) = h.reserve(opId = 1)
         h.prompt(old)
@@ -167,7 +204,8 @@ class OperationGateTest {
         assertEquals(listOf(1 to false), h.signals)
     }
 
-    @Test fun deviceCredentialSuccessBeforeResumeIsParkedThenDispatched() {
+    @Test
+    fun deviceCredentialSuccessBeforeResumeIsParkedThenDispatched() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -183,7 +221,8 @@ class OperationGateTest {
         assertEquals(listOf("success:export:[UR:A]"), reply.replies)
     }
 
-    @Test fun biometricSuccessWhileStoppedIsInterruptedNotParked() {
+    @Test
+    fun biometricSuccessWhileStoppedIsInterruptedNotParked() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -195,7 +234,8 @@ class OperationGateTest {
         assertEquals(listOf(7 to false), h.signals)
     }
 
-    @Test fun foregroundAfterTheParkingDeadlineButBeforeItsTaskIsInterrupted() {
+    @Test
+    fun foregroundAfterTheParkingDeadlineButBeforeItsTaskIsInterrupted() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -208,7 +248,8 @@ class OperationGateTest {
         assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
     }
 
-    @Test fun foregroundFromAnotherActivityInstanceIsInterrupted() {
+    @Test
+    fun foregroundFromAnotherActivityInstanceIsInterrupted() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -219,7 +260,8 @@ class OperationGateTest {
         assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
     }
 
-    @Test fun stopAfterAuthorizationInterruptsEvenANativeError() {
+    @Test
+    fun stopAfterAuthorizationInterruptsEvenANativeError() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -230,7 +272,8 @@ class OperationGateTest {
         assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
     }
 
-    @Test fun stopBetweenWorkerCompletionAndTheCompletionRunnableIsInterrupted() {
+    @Test
+    fun stopBetweenWorkerCompletionAndTheCompletionRunnableIsInterrupted() {
         val h = Harness()
         val (op, reply) = h.reserve()
         h.prompt(op)
@@ -241,12 +284,16 @@ class OperationGateTest {
         assertEquals(listOf("error:VAULT_INTERRUPTED"), reply.replies)
     }
 
-    @Test fun destroyAtEachStageReleasesTheReservationWithoutReplying() {
+    @Test
+    fun destroyAtEachStageReleasesTheReservationWithoutReplying() {
         for (stage in 0..3) {
             val h = Harness()
             val (op, reply) = h.reserve()
             if (stage >= 1) h.prompt(op)
-            if (stage >= 2) { h.gate.background(); h.gate.authenticationSucceeded(op, "cipher", deviceCredential = true) }
+            if (stage >= 2) {
+                h.gate.background()
+                h.gate.authenticationSucceeded(op, "cipher", deviceCredential = true)
+            }
             if (stage >= 3) h.gate.foreground(h.activity)
             h.gate.close()
             assertNull(h.gate.current)
@@ -256,12 +303,17 @@ class OperationGateTest {
             h.runAll()
             assertTrue("stage $stage: ${reply.replies}", reply.replies.isEmpty())
             // Only a dispatch before the close ends the authorization interval.
-            assertEquals("stage $stage", if (stage == 3) listOf(7 to true) else emptyList(), h.signals)
+            assertEquals(
+                "stage $stage",
+                if (stage == 3) listOf(7 to true) else emptyList(),
+                h.signals,
+            )
             assertNull(h.gate.reserve("status", null, RecordingReply()))
         }
     }
 
-    @Test fun lateTimeoutsOfAnOldOperationLeaveANewReservationUntouched() {
+    @Test
+    fun lateTimeoutsOfAnOldOperationLeaveANewReservationUntouched() {
         val h = Harness()
         val (old, _) = h.reserve(opId = 1)
         h.prompt(old)
@@ -272,13 +324,16 @@ class OperationGateTest {
         val oldTasks = h.tasks.toList()
         val (new, newReply) = h.reserve(opId = 2)
         h.now += OperationGate.OPERATION_BUDGET_MILLIS / 2
-        oldTasks.forEach { it.second.run() } // The old operation's expiry and parking tasks fire late.
+        oldTasks.forEach {
+            it.second.run()
+        } // The old operation's expiry and parking tasks fire late.
         assertSame(new, h.gate.current)
         assertTrue(new.valid.get())
         assertTrue(newReply.replies.isEmpty())
     }
 
-    @Test fun anOperationAfterAnInterruptedOneIsNotAffected() {
+    @Test
+    fun anOperationAfterAnInterruptedOneIsNotAffected() {
         val h = Harness()
         val (old, _) = h.reserve(opId = 1)
         h.prompt(old)
@@ -293,14 +348,22 @@ class OperationGateTest {
         assertEquals(listOf("success:export:[UR:B]"), reply.replies)
     }
 
-    @Test fun theParkedAuthorizationIsReleasedOnEveryTerminalPath() {
-        val paths = listOf<(Harness, Operation) -> Unit>(
-            { h, _ -> h.gate.foreground(h.activity) },
-            { h, _ -> h.now += OperationGate.PARK_MILLIS + 1; h.runDue() },
-            { h, _ -> h.gate.close() },
-            { h, _ -> h.gate.foreground(Any()) },
-            { h, _ -> h.now += OperationGate.OPERATION_BUDGET_MILLIS + 1; h.runAll() },
-        )
+    @Test
+    fun theParkedAuthorizationIsReleasedOnEveryTerminalPath() {
+        val paths =
+            listOf<(Harness, Operation) -> Unit>(
+                { h, _ -> h.gate.foreground(h.activity) },
+                { h, _ ->
+                    h.now += OperationGate.PARK_MILLIS + 1
+                    h.runDue()
+                },
+                { h, _ -> h.gate.close() },
+                { h, _ -> h.gate.foreground(Any()) },
+                { h, _ ->
+                    h.now += OperationGate.OPERATION_BUDGET_MILLIS + 1
+                    h.runAll()
+                },
+            )
         for (path in paths) {
             val h = Harness()
             val (op, _) = h.reserve()
@@ -313,7 +376,8 @@ class OperationGateTest {
         }
     }
 
-    @Test fun aPromptIsRefusedInTheBackground() {
+    @Test
+    fun aPromptIsRefusedInTheBackground() {
         val h = Harness()
         h.gate.background()
         val (op, reply) = h.reserve("unlock")
@@ -322,7 +386,8 @@ class OperationGateTest {
         assertEquals(listOf(7 to false), h.signals)
     }
 
-    @Test fun otherMethodsKeepTheirRealOutcomeAcrossABackground() {
+    @Test
+    fun otherMethodsKeepTheirRealOutcomeAcrossABackground() {
         val h = Harness()
         val (op, reply) = h.reserve("erase")
         h.prompt(op)
@@ -331,18 +396,22 @@ class OperationGateTest {
         assertTrue(op.valid.get())
         h.gate.complete(op, Outcome.Success(null))
         assertEquals(listOf("success:null"), reply.replies)
-        // Credential success in the background still runs (no parking for them).
+        // Saving starts only after returning from the device credential activity.
         h.gate.foreground(h.activity)
+        val dispatches = h.dispatched.size
         val (save, saveReply) = h.reserve("save", opId = 8)
         assertTrue(h.prompt(save))
         h.gate.background()
         h.gate.authenticationSucceeded(save, "cipher", deviceCredential = true)
+        assertEquals(dispatches, h.dispatched.size)
+        h.gate.foreground(h.activity)
         assertEquals(save, h.dispatched.last().first)
         h.gate.complete(save, Outcome.Success(null))
         assertEquals(listOf("success:null"), saveReply.replies)
     }
 
-    @Test fun authorizationEndedIsSentExactlyOncePerAuthenticatedOperation() {
+    @Test
+    fun authorizationEndedIsSentExactlyOncePerAuthenticatedOperation() {
         val h = Harness()
         var id = 0
         fun run(method: String, steps: (Operation) -> Unit) {
@@ -352,22 +421,39 @@ class OperationGateTest {
             assertEquals("$method #$id", 1, h.signals.count { it.first == id })
         }
         run("unlock") { h.prompt(it) }
-        run("unlock") { h.prompt(it); h.gate.authenticationError(it) }
-        run("signBatch") { h.prompt(it); h.gate.authenticationSucceeded(it, "c", false) }
+        run("unlock") {
+            h.prompt(it)
+            h.gate.authenticationError(it)
+        }
+        run("signBatch") {
+            h.prompt(it)
+            h.gate.authenticationSucceeded(it, "c", false)
+        }
         run("exportAccount") { /* pre-prompt failure */ }
         val (status, _) = h.reserve("status", opId = 99)
         h.gate.complete(status, Outcome.Success(null))
         assertTrue(h.signals.none { it.first == 99 })
     }
 
-    @Test fun aFailingReplyIsNeverRetried() {
+    @Test
+    fun aFailingReplyIsNeverRetried() {
         val h = Harness()
         var attempts = 0
-        val throwing = object : Reply {
-            override fun success(value: Any?) { attempts++; throw IllegalStateException("encoding failed") }
-            override fun error(code: String, message: String) { attempts++ }
-            override fun notImplemented() { attempts++ }
-        }
+        val throwing =
+            object : Reply {
+                override fun success(value: Any?) {
+                    attempts++
+                    throw IllegalStateException("encoding failed")
+                }
+
+                override fun error(code: String, message: String) {
+                    attempts++
+                }
+
+                override fun notImplemented() {
+                    attempts++
+                }
+            }
         val op = h.gate.reserve("exportAccount", 1, throwing)!!
         h.prompt(op)
         h.gate.authenticationSucceeded(op, "c", false)
@@ -379,11 +465,32 @@ class OperationGateTest {
 
 internal class CountingNative(private val onCall: () -> Unit) : NativeSignerApi {
     override fun abiVersion() = 2
-    override fun exportAccount(payload: ByteArray, account: Int): Array<String?> { onCall(); return arrayOf("UR:X/1") }
-    override fun signBatch(payload: ByteArray, cbor: ByteArray, digest: ByteArray, reviewDigest: ByteArray, account: Int): Array<String?> {
-        onCall(); return arrayOf("ab", "1", "UR:X/1")
+
+    override fun exportAccount(payload: ByteArray, account: Int): Array<String?> {
+        onCall()
+        return arrayOf("UR:X/1")
     }
-    override fun deriveViewKeys(payload: ByteArray, account: Int): ByteArray { onCall(); return ByteArray(ViewKeyEnvelope.KEYS_BYTES) { 7 } }
-    override fun loadViewKeys(blob: ByteArray) { onCall(); blob.fill(0) }
+
+    override fun signBatch(
+        payload: ByteArray,
+        cbor: ByteArray,
+        digest: ByteArray,
+        reviewDigest: ByteArray,
+        account: Int,
+    ): Array<String?> {
+        onCall()
+        return arrayOf("ab", "1", "UR:X/1")
+    }
+
+    override fun deriveViewKeys(payload: ByteArray, account: Int): ByteArray {
+        onCall()
+        return ByteArray(ViewKeyEnvelope.KEYS_BYTES) { 7 }
+    }
+
+    override fun loadViewKeys(blob: ByteArray) {
+        onCall()
+        blob.fill(0)
+    }
+
     override fun clearViewKeys() {}
 }

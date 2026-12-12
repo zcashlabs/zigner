@@ -13,6 +13,11 @@ use crate::error_code::ErrorCode;
 /// Stack size of the secret thread. See the stack demand test below.
 pub(crate) const STACK_SIZE: usize = 4 * 1024 * 1024;
 
+// JNI has one vault worker. FRB may review concurrently, but it never starts a
+// second secret thread while that worker owns the slot.
+#[cfg(target_os = "android")]
+static SECRET_THREAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Runs `work` on a fresh `zigner-secret` thread and joins it. A panic, or a
 /// failure to spawn or join the thread, fails closed with
 /// [`ErrorCode::Internal`].
@@ -21,6 +26,8 @@ where
     F: FnOnce() -> Result<T, ErrorCode> + Send + 'static,
     T: Send + 'static,
 {
+    #[cfg(target_os = "android")]
+    let _slot = SECRET_THREAD.try_lock().map_err(|_| ErrorCode::Internal)?;
     let probe = unmap_check::Probe::new();
     let recorder = probe.recorder();
     let handle = std::thread::Builder::new()
@@ -91,7 +98,15 @@ mod unmap_check {
     }
 
     pub(super) fn mappings() -> Result<Vec<(usize, usize)>, ErrorCode> {
-        let maps = std::fs::read_to_string("/proc/self/maps").map_err(|_| ErrorCode::Internal)?;
+        use std::io::Read;
+        const MAX_MAP_BYTES: u64 = 8 * 1024 * 1024;
+        let mut maps = String::new();
+        std::fs::File::open("/proc/self/maps")
+            .and_then(|file| file.take(MAX_MAP_BYTES + 1).read_to_string(&mut maps))
+            .map_err(|_| ErrorCode::Internal)?;
+        if maps.len() as u64 > MAX_MAP_BYTES {
+            return Err(ErrorCode::Internal);
+        }
         Ok(maps
             .lines()
             .filter_map(|line| {

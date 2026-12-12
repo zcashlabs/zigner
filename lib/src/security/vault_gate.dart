@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../rust/api/vizor.dart' as vizor;
 import '../screens/home_screen.dart';
@@ -50,7 +50,7 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && _unlocked) {
+    if ((state == AppLifecycleState.paused || state == AppLifecycleState.detached) && _unlocked) {
       if (SeedVault.authenticationInProgress) {
         // A system credential Activity may pause Flutter. Keep its route until
         // it completes, but don't retain the session if that unlock is cancelled.
@@ -79,7 +79,10 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
     wipeReviewSession();
     if (!mounted || !_unlocked) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
-    setState(() => _unlocked = false);
+    setState(() {
+      _unlocked = false;
+      _sessionDetection = null;
+    });
   }
 
   void _refresh({bool provisioned = false}) => setState(() {
@@ -100,13 +103,8 @@ class _VaultGateState extends State<VaultGate> with WidgetsBindingObserver {
       if (snapshot.hasError) {
         return SignerPage(
           title: 'Couldn’t open the vault.',
-          footer: FilledButton(
-            onPressed: _refresh,
-            child: const Text('Try again'),
-          ),
-          children: [
-            QuietNotice(vaultErrorMessage(snapshot.error!), warning: true),
-          ],
+          footer: FilledButton(onPressed: _refresh, child: const Text('Try again')),
+          children: [QuietNotice(vaultErrorMessage(snapshot.error!), warning: true)],
         );
       }
       final status = snapshot.data;
@@ -185,19 +183,12 @@ class _UnlockScreenState extends State<UnlockScreen> {
     children: [
       const Padding(
         padding: EdgeInsets.symmetric(vertical: 56),
-        child: Icon(
-          Icons.fingerprint_rounded,
-          size: 88,
-          color: SignerColors.mint,
-        ),
+        child: Icon(Icons.fingerprint_rounded, size: 88, color: SignerColors.mint),
       ),
       const QuietNotice(
         'Use your fingerprint or device screen lock. Unlocking opens a view-only key so Zigner can recognise your change. Your recovery phrase stays locked, and Zigner asks again before signing or showing account data.',
       ),
-      if (_error != null) ...[
-        const SizedBox(height: 20),
-        QuietNotice(_error!, warning: true),
-      ],
+      if (_error != null) ...[const SizedBox(height: 20), QuietNotice(_error!, warning: true)],
     ],
   );
 }
@@ -210,9 +201,11 @@ class PrivacyShield extends StatefulWidget {
   State<PrivacyShield> createState() => _PrivacyShieldState();
 }
 
-class _PrivacyShieldState extends State<PrivacyShield>
-    with WidgetsBindingObserver {
-  bool _hidden = false;
+class _PrivacyShieldState extends State<PrivacyShield> with WidgetsBindingObserver {
+  late bool _hidden = switch (WidgetsBinding.instance.lifecycleState) {
+    null || AppLifecycleState.resumed => false,
+    _ => true,
+  };
   @override
   void initState() {
     super.initState();
@@ -234,7 +227,10 @@ class _PrivacyShieldState extends State<PrivacyShield>
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
-      Offstage(offstage: _hidden, child: widget.child),
+      Offstage(
+        offstage: _hidden,
+        child: TickerMode(enabled: !_hidden, child: widget.child),
+      ),
       if (_hidden)
         const ColoredBox(
           color: SignerColors.background,

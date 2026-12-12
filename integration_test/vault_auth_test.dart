@@ -1,216 +1,289 @@
-import 'dart:async';
-
 import 'package:airgapped_zcash_signer/src/app.dart';
 import 'package:airgapped_zcash_signer/src/rust/api/vizor.dart';
 import 'package:airgapped_zcash_signer/src/rust/frb_generated.dart';
+import 'package:airgapped_zcash_signer/src/screens/review_screen.dart';
+import 'package:airgapped_zcash_signer/src/screens/signature_screen.dart';
 import 'package:airgapped_zcash_signer/src/security/seed_vault.dart';
-import 'package:flutter/material.dart';
+import 'package:airgapped_zcash_signer/src/widgets/animated_ur_qr.dart';
+import 'package:airgapped_zcash_signer/src/widgets/backup_quiz.dart';
+import 'package:airgapped_zcash_signer/src/widgets/qr_camera.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import 'vault_fixtures.dart';
+import 'vault_test_support.dart';
 
-// Run only in the separate .vault_test debug application. The public BIP-39
-// vector below must never be used in the ordinary app or for funds.
+const _vault = SeedVault();
+const _importWords = [
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'abandon',
+  'about',
+];
+const _useOpticalCamera = bool.fromEnvironment('ZIGNER_OPTICAL_CAMERA');
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(RustLib.init);
-  testWidgets('real StrongBox authentication saves, exports and signs through JNI', (
-    tester,
-  ) async {
-    final identity = await SeedVault.channel.invokeMethod<String>(
-      'selfTestApplicationId',
+  testWidgets('isolated authenticated fixture workflow across a process restart', (tester) async {
+    final run = VaultDeviceRun(tester);
+    await requireIsolatedApp();
+    expect(await selfTest.invokeMethod<bool>('nativeReady'), isTrue);
+    final status = await _vault.status();
+    expect(status.ready, isTrue, reason: status.error);
+    expect(status.protection, anyOf('strongbox', 'tee'));
+    await run.until(
+      () => tester.binding.lifecycleState == AppLifecycleState.resumed,
+      'Unlock the Pixel and leave the self-test app visible.',
     );
-    expect(
-      identity,
-      'org.zcash.airgap.airgapped_zcash_signer.vault_test',
-      reason: 'Run with ORG_GRADLE_PROJECT_zignerVaultSelfTest=true to isolate the test from the user vault.',
-    );
-    final before = await const SeedVault().status();
-    expect(
-      before.hasSigner,
-      false,
-      reason: 'Use a fresh isolated self-test installation.',
-    );
-    expect(before.ready, true, reason: before.error);
-    expect(before.protection, anyOf('strongbox', 'tee'));
     await tester.pumpWidget(const SignerApp());
     await tester.pumpAndSettle();
-    Future<void> tap(String text) async {
-      await tester.ensureVisible(find.text(text));
-      await tester.tap(find.text(text));
-      await tester.pumpAndSettle();
+
+    if (status.hasSigner) {
+      await _afterRestart(run);
+      run.report('RESTART_REPAIR_BACKUP_ERASE_PASSED');
+    } else {
+      await _createAndErase(run);
+      await _import(run);
+      await _export(run);
+      await _sign(run);
+      run.report('CREATE_IMPORT_EXPORT_SIGN_PASSED');
     }
-
-    Future<void> until(bool Function() done, String phase) async {
-      final deadline = DateTime.now().add(const Duration(minutes: 3));
-      while (!done() && DateTime.now().isBefore(deadline)) {
-        await tester.pump(const Duration(milliseconds: 200));
-        // Let Android deliver its authentication result while the app is inactive.
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 100)),
-        );
-      }
-      expect(
-        done(),
-        true,
-        reason:
-            '$phase needs Android fingerprint or device-credential authentication.',
-      );
-    }
-
-    await tap('Get started');
-    await tap('Continue');
-    await tap('I have a recovery phrase');
-    await tester.enterText(
-      find.byType(TextField),
-      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
-    );
-    await until(
-      () =>
-          tester
-              .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Continue'),
-              )
-              .onPressed !=
-          null,
-      'Phrase validation',
-    );
-    await tap('Continue');
-    await tap('I used an extra passphrase');
-    await tester.enterText(find.byType(TextField).at(0), 'TREZOR');
-    await tester.enterText(find.byType(TextField).at(1), 'TREZOR');
-    await tap('Continue with passphrase');
-    // Avoid pumpAndSettle here: the app waits on a real system authentication.
-    await tester.tap(find.text('Unlock to protect'));
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_SAVE_PROMPT: authenticate on the Pixel to save the isolated public test vector.',
-    );
-    await until(
-      () => find.text('One more unlock.').evaluate().isNotEmpty,
-      'Saving the signer',
-    );
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_SEAL_PROMPT: authenticate again to seal the change-detection keys.',
-    );
-    await tester.tap(find.text('Unlock to finish'));
-    await until(
-      () => find.text('Your signer\nis ready.').evaluate().isNotEmpty,
-      'Sealing the change-detection keys',
-    );
-    expect(find.text('Change detection on'), findsOneWidget);
-    final saved = await const SeedVault().status();
-    expect(saved.hasSigner, true);
-    expect(saved.changeDetection, true);
-    expect(
-      saved.backupChecked,
-      false,
-    ); // Import is not a paper-backup verification.
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_SAVE_PASSED: ${saved.protection}. Three more prompts verify export, signing and unlock.',
-    );
-    final cbor = Uint8List.fromList([
-      for (var i = 0; i < signBatchFixtureHex.length; i += 2)
-        int.parse(signBatchFixtureHex.substring(i, i + 2), radix: 16),
-    ]);
-    // The keys loaded over JNI at the end of setup label this FRB review,
-    // before any unlock.
-    void expectLabelled(BatchReview review) {
-      expect(review.labelled, true);
-      expect(review.sentTotalZat, BigInt.from(250000));
-      expect(review.changeTotalZat, BigInt.from(740000));
-      expect(review.ownAddressTotalZat, BigInt.zero);
-      expect(review.feeZat, BigInt.from(10000));
-      expect(review.outputs.map((o) => o.kind), [
-        OutputKind.sentToOthers,
-        OutputKind.change,
-      ]);
-    }
-
-    final review = inspectVizorBatch(cbor: cbor);
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_REVIEW: labelled=${review.labelled} sent=${review.sentTotalZat} change=${review.changeTotalZat} fee=${review.feeZat}',
-    );
-    expectLabelled(review);
-    expect(review.outputs, hasLength(2));
-    expect(review.hiddenZeroValueOutputs, 0);
-    Future<T> authenticated<T>(Future<T> Function() call, String phase) async {
-      T? value;
-      Object? error;
-      var done = false;
-      unawaited(
-        call().then(
-          (v) {
-            value = v;
-            done = true;
-          },
-          onError: (Object e) {
-            error = e;
-            done = true;
-          },
-        ),
-      );
-      await until(() => done, phase);
-      expect(error, isNull, reason: '$phase must succeed after saving.');
-      return value as T;
-    }
-
-    // ignore: avoid_print
-    print('SELF_TEST_EXPORT_PROMPT: authenticate to export the viewing key.');
-    final parts = await authenticated(
-      () => const SeedVault().exportAccount(),
-      'Exporting the viewing key',
-    );
-    expect(parts, goldenExportParts);
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_EXPORT_PASSED: the JNI export matches the golden UR parts.',
-    );
-
-    // ignore: avoid_print
-    print('SELF_TEST_SIGN_PROMPT: authenticate to sign the fixture batch.');
-    final signed = await authenticated(
-      () => const SeedVault().signBatch(
-        cbor,
-        review.requestDigest,
-        review.reviewDigest,
-      ),
-      'Signing the fixture batch',
-    );
-    expect(signed.requestIdHex, signBatchFixtureRequestIdHex);
-    expect(signed.signatureCount, 1);
-    expect(signed.urParts, isNotEmpty);
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_SIGN_PASSED: the JNI signer confirmed the labels and signed the fixture batch.',
-    );
-
-    // Locking wipes the keys: the same request is now unlabelled.
-    clearReviewSession();
-    final locked = inspectVizorBatch(cbor: cbor);
-    expect(locked.labelled, false);
-    expect(locked.outputs.map((o) => o.kind).toSet(), {OutputKind.unlabelled});
-    expect(locked.reviewDigest, isNot(review.reviewDigest));
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_UNLOCK_PROMPT: authenticate to unlock with the view-only key.',
-    );
-    final on = await authenticated(
-      () => const SeedVault().unlock(),
-      'Unlocking with the view-only key',
-    );
-    expect(on, true);
-    final relabelled = inspectVizorBatch(cbor: cbor);
-    expectLabelled(relabelled);
-    expect(relabelled.reviewDigest, review.reviewDigest);
-    // ignore: avoid_print
-    print(
-      'SELF_TEST_UNLOCK_PASSED: unlock loaded the view-only keys without the seed.',
-    );
   });
+}
+
+Future<void> _createAndErase(VaultDeviceRun run) async {
+  await _beginSetup(run, 'Create a new signer');
+  await run.tap('I’m ready, show my words');
+  await run.tap('Reveal recovery words');
+  await run.tap('I wrote down all 24 words in order.');
+  await run.tap('Check my backup');
+  await _answerQuiz(run, [...List.filled(23, 'abandon'), 'art'], tryWrongWord: true);
+
+  await run.tap('Continue');
+  await run.prompt('Unlock to protect', 'Cancel the first save prompt.');
+  await run.untilTextContaining('Authentication was cancelled');
+  expect((await _vault.status()).hasSigner, isFalse);
+
+  await _protect(run);
+  expect((await _vault.status()).backupChecked, isTrue);
+  await _openErase(run);
+  await run.prompt('Erase signer', 'Authenticate to erase the public creation fixture.');
+  await run.untilText('Get started');
+  await expectNoVaultArtifacts();
+}
+
+Future<void> _beginSetup(VaultDeviceRun run, String choice) async {
+  await run.tap('Get started');
+  await run.tap('Continue');
+  await run.tap(choice);
+}
+
+Future<void> _protect(VaultDeviceRun run) async {
+  await run.prompt('Unlock to protect', 'Authenticate to save the public fixture.');
+  await run.untilText('One more unlock.');
+  await run.prompt('Unlock to finish', 'Authenticate to seal the viewing keys.');
+  await run.untilText('Your signer\nis ready.');
+  await run.tap('I’ll do this later');
+}
+
+Future<void> _import(VaultDeviceRun run) async {
+  final tester = run.tester;
+  await _beginSetup(run, 'I have a recovery phrase');
+  await tester.enterText(find.byType(TextField), _importWords.join(' '));
+  await run.until(
+    () =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue')).onPressed !=
+        null,
+    'Public BIP-39 phrase validation',
+  );
+  await run.tap('Continue');
+  await run.tap('I used an extra passphrase');
+  await tester.enterText(find.byType(TextField).at(0), 'TREZOR');
+  await tester.enterText(find.byType(TextField).at(1), 'TREZOR');
+  await run.tap('Continue with passphrase');
+  await _protect(run);
+  final saved = await _vault.status();
+  expect(saved.hasSigner, isTrue);
+  expect(saved.changeDetection, isTrue);
+  expect(saved.backupChecked, isFalse);
+}
+
+Future<void> _export(VaultDeviceRun run) async {
+  await run.prompt('Show account QR', 'Authenticate to show the fixture account QR.');
+  final animation = find.byType(AnimatedUrQr);
+  await run.until(() => animation.evaluate().isNotEmpty, 'Account QR');
+  expect(run.tester.widget<AnimatedUrQr>(animation).parts, goldenExportParts);
+  await run.tester.pump(const Duration(milliseconds: 450));
+  expect(find.byType(QrImageView), findsOneWidget);
+  await run.tap('Vizor has it, done');
+}
+
+Future<void> _sign(VaultDeviceRun run) async {
+  await _scanRequest(run, parts: mixedBatchFixtureParts);
+  final review = run.tester.widget<ReviewScreen>(find.byType(ReviewScreen)).review;
+  expect(review.labelled, isTrue);
+  expect(review.requestIdHex, mixedBatchFixtureId);
+  expect(review.sentTotalZat, BigInt.from(250000));
+  expect(review.changeTotalZat, BigInt.from(740000));
+  expect(review.feeZat, BigInt.from(20000));
+  expect(review.ownAddressTotalZat, BigInt.from(990000));
+  expect(review.orchardSpendCount, 1);
+  expect(review.ironwoodSpendCount, 1);
+  expect(review.outputs.map((output) => output.kind), [
+    OutputKind.sentToOthers,
+    OutputKind.change,
+    OutputKind.ownAddress,
+  ]);
+
+  await run.tap(confirmationLabel(review));
+  await run.tap('Continue to signing');
+  await run.prompt('Unlock to sign', 'Cancel the first signing prompt.');
+  final locked = find.text('Unlock to open signer');
+  await run.until(
+    () =>
+        find.textContaining('Authentication was cancelled').evaluate().isNotEmpty ||
+        locked.evaluate().isNotEmpty,
+    'Cancelled signing',
+  );
+  expect(find.byType(SignatureScreen), findsNothing);
+  if (locked.evaluate().isNotEmpty) {
+    await run.prompt('Unlock to open signer', 'Authenticate to retry after backgrounding.');
+    await run.untilText('Scan a request');
+    await _scanRequest(run, parts: mixedBatchFixtureParts);
+    await run.tap(confirmationLabel(review));
+    await run.tap('Continue to signing');
+  }
+  await run.prompt('Unlock to sign', 'Authenticate to sign the public PCZT fixture.');
+  await run.until(() => find.byType(SignatureScreen).evaluate().isNotEmpty, 'Signature QR');
+  final signature = run.tester.widget<SignatureScreen>(find.byType(SignatureScreen)).signature;
+  expect(signature.requestIdHex, mixedBatchFixtureId);
+  expect(signature.signatureCount, 2);
+  expect(signature.urParts, isNotEmpty);
+  expect(signature.urParts.every((part) => part.startsWith('UR:ZCASH-BATCH-SIG-RESULT/')), isTrue);
+  expect(find.byType(QrImageView), findsOneWidget);
+  IntegrationTestWidgetsFlutterBinding.instance.reportData = {
+    'requestIdHex': signature.requestIdHex,
+    'urParts': signature.urParts,
+  };
+  await run.tap('Done');
+}
+
+Future<void> _scanRequest(VaultDeviceRun run, {required List<String> parts}) async {
+  final tester = run.tester;
+  if (!_useOpticalCamera) {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      QrCamera.permissionChannel,
+      (_) async => 'denied',
+    );
+  }
+  await run.tap('Scan a request');
+  if (_useOpticalCamera) {
+    run.report('Allow the isolated app camera and scan the ${parts.length}-frame fixture.');
+  } else {
+    expect(find.text('Allow camera'), findsOneWidget);
+    void frame(String text) => tester.widget<QrCamera>(find.byType(QrCamera)).onCode(text);
+    frame('UR:ZCASH-SIGN-BATCH/1-2/invalid');
+    frame("UR:ZCASH-SIGN-BATCH/1-2/${'A' * 4297}");
+    frame(parts.first);
+    frame(parts.first);
+    await tester.pumpAndSettle();
+    await run.tap('Reset scan');
+    for (final part in parts.reversed) {
+      frame(part);
+    }
+  }
+  await run.until(() => find.byType(ReviewScreen).evaluate().isNotEmpty, 'Fixture review');
+}
+
+Future<void> _afterRestart(VaultDeviceRun run) async {
+  expect(find.text('Unlock to open signer'), findsOneWidget);
+  expect((await _vault.status()).backupChecked, isFalse);
+  expect(await selfTest.invokeMethod<bool>('dropViewFile'), isTrue);
+
+  await run.prompt('Unlock to open signer', 'Authenticate after restarting with a lost view file.');
+  await run.until(() => SeedVault.authenticationInProgress, 'Outstanding unlock');
+  await expectLater(
+    SeedVault.channel.invokeMethod<void>('status'),
+    throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'BUSY')),
+  );
+  await run.untilText('Scan a request');
+  await _scanRequest(run, parts: signBatchFixtureParts);
+  expect(run.tester.widget<ReviewScreen>(find.byType(ReviewScreen)).review.labelled, isFalse);
+  await run.tap('Turn it on');
+  await run.prompt('Unlock to start', 'Authenticate to derive the replacement viewing keys.');
+  await run.until(
+    () => SeedVault.authenticationCompleted.value.succeeded,
+    'View-key authorization',
+  );
+  run.report('Authenticate a second time to seal the replacement view key.');
+  await run.untilText('Change detection\nis on.');
+  await run.tap('Done');
+  await _export(run);
+
+  run.report('Press Home, then reopen the isolated app to verify relocking.');
+  await run.untilText('Unlock to open signer');
+  await run.until(
+    () => run.tester.binding.lifecycleState == AppLifecycleState.resumed,
+    'Foreground after relock',
+  );
+  await run.prompt('Unlock to open signer', 'Authenticate to reopen the repaired signer.');
+  await run.untilText('Scan a request');
+
+  await run.tapFinder(find.byTooltip('Settings'));
+  await run.tap('Practice backup check');
+  await run.prompt('Unlock to check backup', 'Authenticate to practice the public paper backup.');
+  await run.until(() => find.byType(BackupQuiz).evaluate().isNotEmpty, 'Backup practice');
+  await _answerQuiz(run, _importWords);
+  await run.tap('Done');
+  expect((await _vault.status()).backupChecked, isTrue);
+
+  await run.tap('Erase signer');
+  await run.tap('Keep signer');
+  expect((await _vault.status()).hasSigner, isTrue);
+  await _openErase(run, fromSettings: true);
+  await run.prompt('Erase signer', 'Authenticate to erase the imported fixture.');
+  await run.untilText('Get started');
+  await expectNoVaultArtifacts();
+  expect((await _vault.status()).hasSigner, isFalse);
+}
+
+Future<void> _openErase(VaultDeviceRun run, {bool fromSettings = false}) async {
+  if (!fromSettings) await run.tapFinder(find.byTooltip('Settings'));
+  await run.tap('Erase signer');
+  await run.tapFinder(find.byType(CheckboxListTile));
+  await run.tester.enterText(find.byType(TextField), 'erase');
+  await run.tester.pump();
+}
+
+Future<void> _answerQuiz(
+  VaultDeviceRun run,
+  List<String> words, {
+  bool tryWrongWord = false,
+}) async {
+  final quiz = find.byType(BackupQuiz);
+  for (var index = 0; index < 3; index++) {
+    final question = run.tester.widget<BackupQuiz>(quiz).questions[index];
+    final answer = words[question.index];
+    Finder button(String word) =>
+        find.descendant(of: quiz, matching: find.widgetWithText(OutlinedButton, word));
+    if (index == 0 && tryWrongWord) {
+      await run.tapFinder(button(question.choices.firstWhere((word) => word != answer)));
+      expect(find.textContaining('That word doesn’t match'), findsOneWidget);
+      expect((await _vault.status()).hasSigner, isFalse);
+    }
+    await run.tapFinder(button(answer));
+  }
+  await run.untilText('Your backup\nlooks right.');
 }

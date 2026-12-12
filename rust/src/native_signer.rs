@@ -259,10 +259,9 @@ fn read_bounded(
         .ok()
         .filter(|length| (min..=max).contains(length))
         .ok_or(Failure::Code(invalid))?;
-    let mut bytes = vec![0 as jbyte; length];
-    env.get_byte_array_region(array, 0, &mut bytes)
-        .map_err(|_| jni_failure(env))?;
-    Ok(bytes.into_iter().map(|byte| byte as u8).collect())
+    let mut bytes = vec![0u8; length];
+    read_bytes(env, array, &mut bytes)?;
+    Ok(bytes)
 }
 
 /// Copies the vault payload into a wiped buffer, then zeroes the Java array.
@@ -293,17 +292,19 @@ fn take_secret(
         .filter(|length| (min..=max.min(MAX_SECRET_BYTES)).contains(length))
         .ok_or(Failure::Code(invalid))?;
     let mut payload = Zeroizing::new(vec![0u8; length]);
-    {
-        // SAFETY: `jbyte` is `i8`, which has the same size and alignment as `u8`.
-        let region =
-            unsafe { std::slice::from_raw_parts_mut(payload.as_mut_ptr().cast::<jbyte>(), length) };
-        env.get_byte_array_region(array, 0, region)
-            .map_err(|_| jni_failure(env))?;
-    }
+    read_bytes(env, array, &mut payload)?;
     let zeros = [0 as jbyte; MAX_SECRET_BYTES];
     env.set_byte_array_region(array, 0, &zeros[..length])
         .map_err(|_| jni_failure(env))?;
     Ok(payload)
+}
+
+fn read_bytes(env: &JNIEnv, array: &JByteArray, bytes: &mut [u8]) -> Result<(), Failure> {
+    // SAFETY: `i8` and `u8` have the same layout and every bit pattern is valid.
+    let region =
+        unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<jbyte>(), bytes.len()) };
+    env.get_byte_array_region(array, 0, region)
+        .map_err(|_| jni_failure(env))
 }
 
 fn string_array(env: &mut JNIEnv, items: &[String]) -> Result<jobjectArray, Failure> {
